@@ -31,8 +31,7 @@ class QuboFormulator:
                  ptdf_threshold=0.05, feasibility_tol_mw=None, rebalance_slack=True,
                  scale_line_constraints=True, smart_slack_side=True, slack_precision_factor=1.0, 
                  decode_with_full_ptdf=True, ptdf_rel_threshold=None, ptdf_round_to=None, 
-                 snap_weights=True, ext_fallback_mult=2.0, risk_noise_frac=0.03125,
-                 tighten_bounds=True, theta_smart_slack=True, single_reference_angle=True, 
+                 snap_weights=True, ext_fallback_mult=2.0, risk_noise_frac=0.03125, theta_smart_slack=True, single_reference_angle=True, 
                  bounded_mu=4, penalty_mode="heuristic", **kwargs):
 
         self.formulation = "dc_ptdf" if formulation in ("dc", "dc_ptdf") else formulation
@@ -74,7 +73,6 @@ class QuboFormulator:
         self.theta_smart_slack = theta_smart_slack
         self.single_reference_angle = single_reference_angle
         self.bounded_mu = bounded_mu
-        self.tighten_bounds = tighten_bounds
         
         # Internal State
         self._tight_bounds = {}
@@ -344,8 +342,6 @@ class QuboFormulator:
         self._build_ptdf(net)
 
         self._tight_bounds, self._line_flow_range = {}, {}
-        if self.tighten_bounds:
-            self._tighten_dispatch_bounds(net)
 
         if self.formulation == "dc_theta":
             self._angle_bounds = self._compute_angle_bounds(net)
@@ -410,61 +406,6 @@ class QuboFormulator:
                         f"{ln['idx']}: ptdf_threshold dropped {drop_pct*100:.0f}% of full PTDF magnitude."
                     )
 
-    def _tighten_dispatch_bounds(self, net):
-        assets = [(et, int(idx), int(getattr(net, et).at[idx, 'bus']), *self._asset_bounds(net, et, idx))
-                  for et in self._DISPATCH_TYPES for idx in self._active(net, et)
-                  if int(getattr(net, et).at[idx, 'bus']) in self._active_buses]
-        
-        n = len(assets)
-        if not n: return
-        
-        bounds = [(a[3], a[4]) for a in assets]
-        A_eq, b_eq = np.ones((1, n)), [sum(self._load_mw.values())]
-        
-        def flow_row(h):
-            return -sum(h[self._bus_pos[b]] * ld for b, ld in self._load_mw.items()), np.array([h[self._bus_pos[a[2]]] for a in assets])
-            
-        def lp(c, A=None, b=None, bnds=bounds):
-            return linprog(c, A_ub=A, b_ub=b, A_eq=A_eq, b_eq=b_eq, bounds=bnds, method="highs")
-
-        H_phys = self._H_full if self.formulation == "dc_theta" or self.decode_with_full_ptdf else self._H
-        rows, rhs = [], []
-        
-        for ln in self._lines:
-            if ln['p_max'] > 0.0:
-                base, coef = flow_row(H_phys[ln['idx']])
-                rows.extend([coef, -coef])
-                rhs.extend([ln['p_max'] - base, ln['p_max'] + base])
-                
-        A_ub, b_ub = (np.array(rows), np.array(rhs)) if rows else (None, None)
-
-        if lp(np.zeros(n), A_ub, b_ub).status != 0:
-            self.cost_model_warnings.append("bound tightening skipped: constraint-only LP infeasible")
-            return
-
-        n_tight, n_free = 0, 0
-        for k, (et, idx, bus, lo, hi) in enumerate(assets):
-            c = np.zeros(n); c[k] = 1.0
-            r_min, r_max = lp(c, A_ub, b_ub), lp(-c, A_ub, b_ub)
-            new_lo = max(lo, r_min.fun - 1e-7) if r_min.status == 0 else lo
-            new_hi = min(hi, -r_max.fun + 1e-7) if r_max.status == 0 else hi
-            new_hi = max(new_hi, new_lo)
-            if new_lo > lo + 1e-9 or new_hi < hi - 1e-9: n_tight += 1
-            self._tight_bounds[(et, idx)] = (new_lo, new_hi)
-
-        tb = [self._tight_bounds[(a[0], a[1])] for a in assets]
-        H_qubo = self._H if self.formulation == "dc_ptdf" else self._H_full
-        
-        for ln in self._lines:
-            if ln['p_max'] > 0.0:
-                base, coef = flow_row(H_qubo[ln['idx']])
-                r_min, r_max = lp(coef, bnds=tb), lp(-coef, bnds=tb)
-                if r_min.status == 0 and r_max.status == 0:
-                    rng = (base + r_min.fun, base - r_max.fun)
-                    self._line_flow_range[ln['idx']] = rng
-                    if rng[0] >= -ln['p_max'] - 1e-9 and rng[1] <= ln['p_max'] + 1e-9: n_free += 1
-                    
-        self.presolve_info = {"dispatch_bounds_tightened": n_tight, "lines_never_binding": n_free}
 
     def _compute_angle_bounds(self, net):
         total_load = max(sum(self._load_mw.values()), self.mw_precision)

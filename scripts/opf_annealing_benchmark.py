@@ -1,501 +1,688 @@
 ###############################################################################################################
 #                                           SETUP
 ###############################################################################################################
-# Library imports
 import copy
 import datetime
+import glob
 import hashlib
+import importlib.metadata as md
+import inspect
 import json
+import math
 import os
+import platform
+import sys
 import time
+import traceback
 
 import numpy as np
 import pandas as pd
-import pandapower as pp
 import pandapower.networks as pn
+from scipy.stats import binomtest
 
-# Module imports
-from homemade_grids.small_grids import case3_low_gen, case3_high_gen, case4_low_gen, case4_high_gen, extract_network_info
-
-from solvers.qubo_formulator import QuboFormulator
+from homemade_grids.small_grids import extract_network_info
 
 from solvers.classical_ip_solver import ClassicalIPSolver
 from solvers.simulated_annealing_solver import SimulatedAnnealingSolver
 from solvers.exact_discrete_solver import ExactDiscreteSolver
 from solvers.simulated_quantum_annealing.emulated_qpu_solver import EmulatedQPUSolver
 
-# Pipeline layout (one pass of run_pipeline):
-#   1. Classical IP            continuous optimum (ground truth for the real-valued problem)
-#   2. Discrete exact          exact optimum of the discretised problem (the best the encoding allows) [PLACEHOLDER]
-#   3. Logical SA              simulated annealing on the discretised QUBO, no hardware effects     [PLACEHOLDER] 
-#   4. Emulated QPU            hardware-aware emulation: embedding, scaling, DAC, noise, sampler, chains, decoding
-# Comparing 1 -> 3 isolates the discretisation error, 3 -> 2 the sampler's search error, 2 -> 4 the hardware effects.
+# Seeds for every stochastic step (logical SA, emulated QPU) when run_pipeline gets neither seed nor seeds.
+# Classical IP and the exact discrete solver are deterministic and run once.
+DEFAULT_SEEDS = [271, 314, 2, 18112003, 1444]
+
+# Packages whose versions are recorded in signatures and reports.
+_PKGS = ("numpy", "scipy", "pandas", "pandapower", "dimod", "dwave-samplers", "dwave-system",
+         "dwave-networkx", "minorminer")
+
+# Scratch files that must not invalidate the cache when edited.
+_FINGERPRINT_IGNORE = {"temp.py", "demonstration.py"}
+
+# Pipeline layout:
+#   1. Classical IP    continuous optimum (ground truth)
+#   2. Discrete exact  exact optimum of the discretised problem
+#   3. Logical SA      classical annealing on the QUBO, no hardware effects   (once per seed)
+#   4. Emulated QPU    hardware-aware emulation                              (once per seed)
+# 1->3 isolates the discretisation error, 3->2 the sampler's search error, 2->4 the hardware effects.
 
 
 ###############################################################################################################
-#                                           Helpers: files
+#                                           Files, JSON, hashes
 ###############################################################################################################
 
-class NumpyEncoder(json.JSONEncoder):
-    """Safely converts numpy types to native Python types for JSON serialization. Unknown objects are stored as
-    their repr instead of crashing the save (a crash at save time would lose a whole run)."""
-    def default(self, obj):
-        if isinstance(obj, np.integer): return int(obj)
-        if isinstance(obj, np.floating): return float(obj)
-        if isinstance(obj, np.ndarray): return obj.tolist()
-        if isinstance(obj, (bool, np.bool_)): return bool(obj)
-        if isinstance(obj, (set, frozenset)): return sorted(obj, key=str)
-        return repr(obj)
+def _json_default(o):
+    """One encoder for saving AND hashing. Unknown objects fall back to their provenance(), attributes, or repr."""
+    if isinstance(o, np.generic): return o.item()
+    if isinstance(o, np.ndarray): return o.tolist()
+    if isinstance(o, (set, frozenset)): return sorted(o, key=str)
+    prov = getattr(o, "provenance", None)
+    if callable(prov):
+        try:
+            return {"__provenance__": type(o).__name__, "data": prov()}
+        except Exception:
+            pass
+    if callable(o): return {"__callable__": getattr(o, "__qualname__", repr(o))}
+    if hasattr(o, "__dict__"):
+        return {"__type__": type(o).__name__, **{k: v for k, v in vars(o).items() if not k.startswith("_")}}
+    return repr(o)
+
+
+def _dumps(o, **kw):
+    return json.dumps(o, default=_json_default, sort_keys=True, **kw)
+
+
+def jsonable(o):
+    return json.loads(_dumps(o))
+
+
+def config_hash(signature: dict) -> str:
+    return hashlib.sha1(_dumps(signature).encode()).hexdigest()[:12]
 
 
 def save_payload(data: dict, filepath: str):
-    """Writes through a temporary file so that an interrupted save never leaves a half-written payload behind."""
-    save_dir = os.path.dirname(filepath)
-    if save_dir:
-        os.makedirs(save_dir, exist_ok=True)
+    """Writes through a temporary file so an interrupted save never leaves a half-written file."""
+    os.makedirs(os.path.dirname(filepath) or ".", exist_ok=True)
     tmp = filepath + ".tmp"
-    with open(tmp, 'w', encoding='utf-8') as f:
-        json.dump(data, f, indent=4, cls=NumpyEncoder)
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=4, default=_json_default)
     os.replace(tmp, filepath)
 
 
 def load_payload(filepath: str) -> dict:
-    """Loads an existing JSON payload from disk."""
-    with open(filepath, 'r', encoding='utf-8') as f:
+    with open(filepath, "r", encoding="utf-8") as f:
         return json.load(f)
-
-
-###############################################################################################################
-#                                           Helpers: configuration signatures and cache
-###############################################################################################################
-# A payload is only reused when it was produced by the SAME configuration (network, formulation, solver settings).
-# Each saved payload carries a "run_config" block: {"signature_hash", "signature", "created_utc"}.
-
-def _canon(o, _depth=0):
-    """Canonical JSON-able form of a configuration value (used for hashing, never for results)."""
-    if _depth > 6:
-        return repr(o)[:120]
-    if isinstance(o, dict):
-        return {str(k): _canon(v, _depth + 1) for k, v in sorted(o.items(), key=lambda kv: str(kv[0]))}
-    if isinstance(o, (list, tuple)):
-        return [_canon(v, _depth + 1) for v in o]
-    if isinstance(o, (set, frozenset)):
-        return sorted((_canon(v, _depth + 1) for v in o), key=lambda x: json.dumps(x, sort_keys=True, default=str))
-    if isinstance(o, np.ndarray):
-        return {"ndarray": list(o.shape), "sha1": hashlib.sha1(np.ascontiguousarray(o).tobytes()).hexdigest()[:12]}
-    if isinstance(o, (np.bool_, bool)):
-        return bool(o)
-    if isinstance(o, np.integer):
-        return int(o)
-    if isinstance(o, np.floating):
-        return float(o)
-    if o is None or isinstance(o, (str, int, float)):
-        return o
-    prov = getattr(o, "provenance", None)             # Hardware, Schedule, ... describe themselves
-    if callable(prov):
-        try:
-            return {"__provenance__": type(o).__name__, "data": _canon(prov(), _depth + 1)}
-        except Exception:
-            pass
-    if callable(o):
-        return {"__callable__": getattr(o, "__qualname__", repr(o))}
-    if hasattr(o, "__dict__"):
-        return {"__type__": type(o).__name__,
-                **{k: _canon(v, _depth + 1) for k, v in vars(o).items() if not k.startswith("_")}}
-    return repr(o)[:120]
-
-
-def config_hash(signature: dict) -> str:
-    return hashlib.sha1(json.dumps(_canon(signature), sort_keys=True, default=str).encode()).hexdigest()[:12]
 
 
 def network_fingerprint(net) -> str:
     """Short hash of everything in a pandapower network that defines the OPF problem."""
     try:
-        parts = {}
-        for name in ("bus", "line", "trafo", "load", "gen", "sgen", "ext_grid", "shunt", "switch", "poly_cost", "pwl_cost"):
-            tbl = getattr(net, name, None)
-            if tbl is not None and len(tbl):
-                parts[name] = tbl.to_json(orient="split", double_precision=9)
-        parts["sn_mva"] = float(getattr(net, "sn_mva", 0.0))
-        parts["f_hz"] = float(getattr(net, "f_hz", 0.0))
-        return hashlib.sha1(json.dumps(parts, sort_keys=True).encode()).hexdigest()[:12]
+        parts = {n: getattr(net, n).to_json(orient="split", double_precision=9)
+                 for n in ("bus", "line", "trafo", "load", "gen", "sgen", "ext_grid", "shunt", "switch", "poly_cost", "pwl_cost")
+                 if getattr(net, n, None) is not None and len(getattr(net, n))}
+        parts["sn_mva"], parts["f_hz"] = float(net.sn_mva), float(net.f_hz)
+        return config_hash(parts)
     except Exception:
         return "fingerprint-unavailable"
 
 
-def _try_cache(filename: str, signature_hash: str, policy: str, label: str):
-    """Returns a reusable payload or None.
-    policy "match": reuse only if the stored signature equals the current one (legacy payloads without a signature are re-run)
-    policy "any"  : reuse whatever file exists (the behaviour of the earlier version of this script)
-    policy "off"  : never reuse
-    Payloads whose status is a failure or a placeholder are never reused."""
+def _versions():
+    out = {}
+    for p in _PKGS:
+        try:
+            out[p] = md.version(p)
+        except Exception:
+            pass
+    return out
+
+
+def code_fingerprint(cls) -> dict:
+    """Hash of the source of a solver: the files of every class in its MRO plus all .py files next to its module
+    (covers the emulator's s1..s5 modules). Editing any of them changes the hash, so the cache cannot return a
+    payload produced by older code. Over-invalidates a little (any file in the folder counts)."""
+    try:
+        files = set()
+        for c in cls.__mro__:
+            f = inspect.getsourcefile(sys.modules[c.__module__]) if c is not object and c.__module__ in sys.modules else None
+            if f:
+                files.add(os.path.abspath(f))
+        own = inspect.getsourcefile(sys.modules[cls.__module__])
+        files |= {os.path.abspath(p) for p in glob.glob(os.path.join(os.path.dirname(own), "*.py"))}
+        files = sorted(f for f in files if os.path.basename(f) not in _FINGERPRINT_IGNORE)
+        h = hashlib.sha1()
+        for f in files:
+            h.update(os.path.basename(f).encode())
+            h.update(open(f, "rb").read())
+        return {"hash": h.hexdigest()[:10], "files": [os.path.basename(f) for f in files]}
+    except Exception as exc:
+        return {"hash": "unavailable", "files": [], "error": repr(exc)}
+
+
+###############################################################################################################
+#                                           Resolved configuration
+###############################################################################################################
+# Every parameter a solver class accepts (from the __init__ signatures along its MRO) with its default. Unknown names raise. 
+# With complete=True, any parameter we did not write explicitly raises too, so no setting can change silently when a default changes inside a module.
+
+_REQUIRED = "<required>"
+
+
+def resolve_config(cls, cfg: dict, label: str, complete=True):
+    """Returns (resolved, explicitly_set_names)."""
+    params, open_ended = {}, False
+    chain = [c for c in cls.__mro__ if c is not object and "__init__" in vars(c)]
+    for c in chain:
+        for name, p in inspect.signature(c.__init__).parameters.items():
+            if name == "self" or p.kind in (p.VAR_POSITIONAL, p.VAR_KEYWORD):
+                continue
+            params.setdefault(name, _REQUIRED if p.default is p.empty else p.default)
+    open_ended = any(p.kind is p.VAR_KEYWORD for p in inspect.signature(chain[-1].__init__).parameters.values())
+    unknown = sorted(set(cfg) - set(params))
+    if unknown and not open_ended:
+        raise ValueError(f"{label}: {cls.__name__} does not accept {unknown}. Accepted: {sorted(params)}")
+    if unknown:
+        print(f"[Warning] {label}: {unknown} cannot be validated (open-ended **kwargs)")
+    if complete:
+        missing = sorted(set(params) - set(cfg) - {"seed"})
+        if missing:
+            raise ValueError(f"{label}: settings not written explicitly in the config templates: {missing}")
+    return {**params, **cfg}, sorted(cfg)
+
+
+def print_config(title, resolved, explicit, seed_note=None):
+    print(f"\n--- {title}  ('*' = written in our config, otherwise class default) ---")
+    for k, v in resolved.items():
+        txt = repr(seed_note if (k == "seed" and seed_note) else v)
+        print(f"  {'*' if k in explicit else ' '} {k} = {txt if len(txt) <= 100 else txt[:97] + '...'}")
+
+
+###############################################################################################################
+#                                           Payload access
+###############################################################################################################
+
+def _opf(p): return (p or {}).get("opf_results") or {}
+def _solution(p): return _opf(p).get("solution") or {}
+def _metadata(p): return _opf(p).get("metadata") or {}
+def _cost(p): return _solution(p).get("cost_eur_per_hr")
+def _status(p): return str(_metadata(p).get("status", "Failed"))
+def _feas(p): return ((_solution(p).get("grid_state") or {}).get("feasibility")) or {}
+
+
+def _usable(p):
+    """A cost worth comparing (not failed, not infeasible, not a placeholder)."""
+    return _cost(p) is not None and not _status(p).startswith(("Failed", "Infeasible", "Not implemented"))
+
+
+def _gap(cost, ref):
+    return None if cost is None or not ref else 100.0 * (cost - ref) / abs(ref)
+
+
+def _fmt(v, spec):
+    return format(v, spec) if isinstance(v, (int, float)) and not isinstance(v, bool) else "N/A"
+
+
+def _stage_quality(meta):
+    """(stage_quality, stats dict) from sampler_stats or solver_stats, whichever holds it."""
+    alg = meta.get("algorithmic_metrics") or {}
+    for k in ("sampler_stats", "solver_stats"):
+        if (alg.get(k) or {}).get("stage_quality"):
+            return alg[k]["stage_quality"], alg[k]
+    return {}, (alg.get("sampler_stats") or alg.get("solver_stats") or {})
+
+
+def _chain_break(stats):
+    return stats.get("mean_chain_break_fraction_raw", stats.get("mean_chain_break_fraction"))
+
+
+def _slack_total(sol):
+    vals = [d.get("p_mw") if isinstance(d, dict) else d for d in (sol.get("slack_dispatch_mw") or {}).values()]
+    vals = [v for v in vals if isinstance(v, (int, float))]
+    return sum(vals) if vals else None
+
+
+###############################################################################################################
+#                                           Cache and steps
+###############################################################################################################
+
+def _empty_solution(feasible):
+    return {"cost_eur_per_hr": None, "generator_dispatch_mw": {}, "static_generator_dispatch_mw": {},
+            "slack_dispatch_mw": {},
+            "grid_state": {"max_line_loading_percent": None, "max_voltage_pu": None, "min_voltage_pu": None,
+                           "feasibility": {"is_feasible": feasible, "line_flows_mw": {}}}}
+
+
+def _stub_payload(problem_parameters, label, status, feasible, **extra):
+    """In-memory stand-in for a step that is not implemented or failed. Never saved, so it is retried next run."""
+    return {"problem_parameters": problem_parameters,
+            "opf_results": {"solution": _empty_solution(feasible),
+                            "metadata": {"status": status, "solver_name": label,
+                                         "execution_time_seconds": {"total": 0.0}, **extra}}}
+
+
+def _try_cache(filename, sig_hash, policy, label):
+    """"match": reuse only if the stored signature equals the current one; "any": reuse any file with this
+    (hashed) name; "off": never. Failed and placeholder payloads are never reused."""
     if policy == "off" or not os.path.exists(filename):
         return None
     try:
         payload = load_payload(filename)
     except Exception as exc:
-        print(f"[Cache Miss] {label}: {filename} could not be read ({type(exc).__name__}); re-running")
+        print(f"[Cache Miss] {label}: {filename} unreadable ({type(exc).__name__}); re-running")
         return None
-    status = str(((payload.get("opf_results") or {}).get("metadata") or {}).get("status", ""))
-    if status.startswith("Failed") or status.startswith("Not implemented"):
-        print(f"[Cache Miss] {label}: stored status is '{status[:50]}'; re-running")
+    if _status(payload).startswith(("Failed", "Not implemented")):
+        print(f"[Cache Miss] {label}: stored status is '{_status(payload)[:50]}'; re-running")
         return None
-    if policy == "any":
-        print(f"[Cache Hit] {label}: loading existing payload (cache='any'): {filename}")
+    if policy == "any" or (payload.get("run_config") or {}).get("signature_hash") == sig_hash:
+        print(f"[Cache Hit] {label}: {filename}")
         return payload
-    stored = (payload.get("run_config") or {}).get("signature_hash")
-    if stored == signature_hash:
-        print(f"[Cache Hit] {label}: configuration unchanged ({signature_hash}); loading {filename}")
-        return payload
-    reason = "legacy payload without a run_config block" if stored is None else f"configuration changed ({stored} -> {signature_hash})"
-    print(f"[Cache Miss] {label}: {reason}; re-running and overwriting {filename}")
+    print(f"[Cache Miss] {label}: signature differs; re-running and overwriting {filename}")
     return None
 
 
-def _placeholder_payload(problem_parameters: dict, label: str, note: str) -> dict:
-    """In-memory stand-in for a solver that does not exist yet. Same layout as a real payload, never saved to disk
-    (so it can never be mistaken for a cached result)."""
-    return {
-        "problem_parameters": problem_parameters,
-        "opf_results": {
-            "solution": {
-                "cost_eur_per_hr": None, "generator_dispatch_mw": {}, "static_generator_dispatch_mw": {},
-                "slack_dispatch_mw": {},
-                "grid_state": {"max_line_loading_percent": None, "max_voltage_pu": None, "min_voltage_pu": None,
-                               "feasibility": {"is_feasible": None, "line_flows_mw": {}}}},
-            "metadata": {"status": "Not implemented (placeholder)", "solver_name": label,
-                         "execution_time_seconds": {"total": 0.0}, "note": note}}}
-
-
-def _failed_payload(problem_parameters: dict, label: str, exc: Exception) -> dict:
-    """In-memory record of a step that raised. Not saved, so a later run retries it."""
-    return {
-        "problem_parameters": problem_parameters,
-        "opf_results": {
-            "solution": {
-                "cost_eur_per_hr": None, "generator_dispatch_mw": {}, "static_generator_dispatch_mw": {},
-                "slack_dispatch_mw": {},
-                "grid_state": {"max_line_loading_percent": None, "max_voltage_pu": None, "min_voltage_pu": None,
-                               "feasibility": {"is_feasible": False, "line_flows_mw": {}}}},
-            "metadata": {"status": f"Failed: {exc}", "solver_name": label, "error": f"{type(exc).__name__}: {exc}",
-                         "execution_time_seconds": {"total": 0.0}}}}
-
-
-def _run_step(label, filename, signature, problem_parameters, solve_fn, cache):
-    """One pipeline step: cache check -> solve -> save. solve_fn() returns (solution, metadata)."""
+def _run_step(label, output_dir, stem, signature, problem_parameters, solve_fn, cache, *, seed=None, tag=None):
+    """name from hash -> cache check -> solve -> save. solve_fn() returns (solution, metadata).
+    Returns (payload, filename or None when nothing was saved)."""
     sig_hash = config_hash(signature)
+    filename = os.path.join(output_dir, f"{stem}_h{sig_hash[:8]}" + (f"_seed{seed}" if seed is not None else "")
+                            + (f"_{tag}" if tag else "") + ".json")
     cached = _try_cache(filename, sig_hash, cache, label)
     if cached is not None:
-        return cached
+        return cached, filename
     t0 = time.time()
     try:
         solution, metadata = solve_fn()
     except NotImplementedError as exc:
         print(f"[Placeholder] {label}: not implemented yet ({exc})")
-        return _placeholder_payload(problem_parameters, label, str(exc))
+        return _stub_payload(problem_parameters, label, "Not implemented (placeholder)", None, note=str(exc)), None
     except Exception as exc:
-        print(f"[Error] {label} raised {type(exc).__name__}: {exc}  (nothing saved; the next run will retry this step)")
-        return _failed_payload(problem_parameters, label, exc)
-    payload = {
-        "problem_parameters": problem_parameters,
-        "opf_results": {"solution": solution, "metadata": metadata},
-        "run_config": {"signature_hash": sig_hash, "signature": _canon(signature),
-                       "created_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")}}
+        print(f"[Error] {label} raised {type(exc).__name__}: {exc}  (nothing saved; the next run retries)")
+        traceback.print_exc()
+        return _stub_payload(problem_parameters, label, f"Failed: {exc}", False, error=f"{type(exc).__name__}: {exc}"), None
+    payload = {"problem_parameters": problem_parameters,
+               "opf_results": {"solution": solution, "metadata": metadata},
+               "run_config": {"signature_hash": sig_hash, "signature": jsonable(signature),
+                              "created_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")}}
     save_payload(payload, filename)
-    print(f"{label} time: {round(time.time() - t0, 4)} seconds  -> {filename}")
-    return payload
+    print(f"{label} time: {time.time() - t0:.2f} s  -> {filename}")
+    return payload, filename
 
 
 ###############################################################################################################
-#                                           Solver plug-ins
+#                                           Settings audit
+###############################################################################################################
+# Looks for each requested setting (same name, or a known alias) anywhere in the payload metadata.
+# Found but different -> mismatch (the solver used something else: a module bug). Not found -> not reported.
+
+_ALIASES = {"dac_bits": ("dac_resolution_bits",), "num_sweeps": ("num_sweeps_per_read",),
+            "num_reads": ("num_reads_requested",)}
+
+
+def _flatten(o, out=None, depth=0):
+    out = {} if out is None else out
+    if depth <= 8 and isinstance(o, dict):
+        for k, v in o.items():
+            out.setdefault(str(k), []).append(v)
+            _flatten(v, out, depth + 1)
+    return out
+
+
+def _same(a, b):
+    if isinstance(a, bool) or isinstance(b, bool):
+        return isinstance(a, bool) and isinstance(b, bool) and a == b
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-12)
+    return _dumps(a) == _dumps(b)
+
+
+def audit_settings(resolved, payload):
+    flat = _flatten(_metadata(payload))
+    bad, missing = [], []
+    for name, want in resolved.items():
+        if want is None or want == _REQUIRED:                  # None = "auto": the resolved value lives in the solver
+            continue
+        found = [v for n in (name,) + _ALIASES.get(name, ()) for v in flat.get(n, [])]
+        if not found:
+            missing.append(name)
+        elif not any(_same(want, v) for v in found):
+            bad.append({"setting": name, "requested": want, "reported": found[:3]})
+    return {"mismatched": bad, "not_reported": missing}
+
+
+def print_audit(audits):
+    print("\n" + " SETTINGS AUDIT ".center(110, "="))
+    bad = {k: a["mismatched"] for k, a in audits.items() if a["mismatched"]}
+    for label, items in bad.items():
+        for b in items:
+            print(f"MISMATCH {label}: {b['setting']} requested {b['requested']!r}, reported {b['reported']!r}")
+    if not bad:
+        print("No mismatches between requested and reported settings.")
+    never = sorted({n for a in audits.values() for n in a["not_reported"]})
+    print("Never reported back by any module (cannot be verified): " + (", ".join(never) or "none"))
+
+
+###############################################################################################################
+#                                           Statistics and performance report
 ###############################################################################################################
 
-def solve_discrete_exact(net, formulator_config, exact_config=None):
-    return ExactDiscreteSolver(**formulator_config, **(exact_config or {})).solve_opf(net)
+def _stats(vals):
+    s = pd.Series([v for v in vals if isinstance(v, (int, float)) and not isinstance(v, bool)], dtype=float)
+    if s.empty:
+        return {"n": 0, "mean": None, "sd": None, "min": None, "max": None}
+    return {"n": int(s.count()), "mean": s.mean(), "sd": s.std(ddof=1) if len(s) > 1 else 0.0, "min": s.min(), "max": s.max()}
 
 
-def solve_logical_sa(net, formulator_config, num_reads, num_sweeps, sa_config=None):
-    return SimulatedAnnealingSolver(**formulator_config, num_reads=num_reads, num_sweeps=num_sweeps,
-                                    **(sa_config or {})).solve_opf(net)
-
-###############################################################################################################
-#                                           Summary tables
-###############################################################################################################
-
-def _opf(payload):
-    return (payload or {}).get("opf_results") or {}
-
-
-def _solution(payload):
-    return _opf(payload).get("solution") or {}
-
-
-def _metadata(payload):
-    return _opf(payload).get("metadata") or {}
-
-
-def _cost(payload):
-    return _solution(payload).get("cost_eur_per_hr")
-
-
-def _status(payload):
-    return str(_metadata(payload).get("status", "Failed"))
-
-
-def _usable(payload):
-    """True when the payload holds a cost that is worth comparing (not a failure, not infeasible, not a placeholder)."""
-    s = _status(payload)
-    return _cost(payload) is not None and not s.startswith(("Failed", "Infeasible", "Not implemented"))
-
-
-def _gap(cost, ref):
-    if cost is None or ref is None or ref == 0:
+def _wilson(k, n):
+    if not n:
         return None
-    return 100.0 * (cost - ref) / abs(ref)
+    ci = binomtest(int(k), int(n)).proportion_ci(confidence_level=0.95, method="wilson")
+    return [round(100 * ci.low, 2), round(100 * ci.high, 2)]
 
 
-def _fmt(v, spec, suffix=""):
-    return f"{format(v, spec)}{suffix}" if v is not None else "N/A"
+def _lean_record(seed, payload, filename):
+    """The useful part of one run. The full payload stays in its own per-seed file."""
+    sol, meta, feas = _solution(payload), _metadata(payload), _feas(payload)
+    stq, stats = _stage_quality(meta)
+    flat = _flatten(meta.get("emulator") or {})
+    digest = {k: flat[k][0] for k in ("thermal_resolution", "chain_breaks") if k in flat}
+    return {
+        "seed": seed, "file": os.path.basename(filename) if filename else None,
+        "status": _status(payload), "usable": _usable(payload),
+        "cost_eur_per_hr": _cost(payload), "is_feasible": feas.get("is_feasible"),
+        "tolerance_mw": feas.get("tolerance_mw"), "raw_imbalance_mw": feas.get("raw_imbalance_mw"),
+        "max_line_violation_mw": feas.get("max_line_violation_mw"),
+        "max_line_loading_percent": (sol.get("grid_state") or {}).get("max_line_loading_percent"),
+        "dispatch_mw": {k: sol.get(k) for k in ("generator_dispatch_mw", "static_generator_dispatch_mw", "slack_dispatch_mw")},
+        "time_s": (meta.get("execution_time_seconds") or {}).get("total"),
+        "stage_quality": stq, "chain_break_fraction_raw": _chain_break(stats),
+        "sampler_stats": {k: v for k, v in stats.items() if k != "stage_quality"},
+        "hardware_metrics": meta.get("hardware_metrics"),
+        "embedding_exploration": meta.get("embedding_exploration"),
+        "emulator_digest": {k: digest[k] for k in ("mapping", "thermal_resolution", "chain_breaks") if k in digest} or None}
 
+
+def _group_summary(title, runs, resolved, formulator_keys, refs):
+    """runs = {seed: (payload, filename)} -> per-run records + averages over seeds."""
+    recs = [_lean_record(s, p, f) for s, (p, f) in runs.items()]
+    ok = [r for r in recs if r["usable"]]
+    costs = [r["cost_eur_per_hr"] for r in ok]
+    stages = {}
+    for st in ("raw", "final"):
+        q = [(r["stage_quality"] or {}).get(st) or {} for r in recs]
+        k, n = sum(x.get("n_feasible") or 0 for x in q), sum(x.get("n_reads") or 0 for x in q)
+        stages[st] = {"feasible_pct_over_runs": _stats([x.get("feasible_pct") for x in q]),
+                      "pooled": {"n_feasible": k, "n_reads": n, "feasible_pct": round(100 * k / n, 3) if n else None,
+                                 "wilson95_pct": _wilson(k, n)}}
+    first = next(iter(runs.values()))[0]
+    return {
+        "title": title,
+        "solver_settings": {k: v for k, v in resolved.items() if k not in formulator_keys and k != "seed"},
+        "module_constants": (_metadata(first).get("emulator") or {}).get("provenance"),     # None for logical SA
+        "average": {
+            "n_runs": len(recs), "n_usable": len(ok), "n_feasible": sum(r["is_feasible"] is True for r in recs),
+            "cost_eur_per_hr": _stats(costs),
+            "gap_vs_ip_pct": _stats([_gap(c, refs["classical_ip_cost"]) for c in costs]),
+            "gap_vs_exact_pct": _stats([_gap(c, refs["discrete_exact_cost"]) for c in costs]),
+            "raw_imbalance_mw": _stats([r["raw_imbalance_mw"] for r in ok]),
+            "max_line_violation_mw": _stats([r["max_line_violation_mw"] for r in ok]),
+            "chain_break_fraction_raw": _stats([r["chain_break_fraction_raw"] for r in recs]),
+            "time_s": _stats([r["time_s"] for r in recs]),
+            "stages": stages,
+            "distinct_embeddings_across_runs": len({_dumps(r["hardware_metrics"]) for r in recs})},   # 1 = same embedding every run
+        "runs": recs}
+
+
+def print_seed_aggregate(groups):
+    """Mean +- SD over seeds, from the same numbers that go into the performance report."""
+    print("-" * 110 + "\n" + " AGGREGATE OVER SEEDS ".center(110, "-") + "\n" + "-" * 110)
+    ms = lambda d: "N/A" if not d["n"] else f"{d['mean']:.1f} +- {d['sd']:.1f}"
+    rows = []
+    for g in groups:
+        a = g["average"]
+        rows.append({"Solver": g["title"], "Runs": a["n_runs"], "Runs feasible": a["n_feasible"],
+                     "Cost mean": _fmt(a["cost_eur_per_hr"]["mean"], ".2f"), "Cost SD": _fmt(a["cost_eur_per_hr"]["sd"], ".2f"),
+                     "Cost min": _fmt(a["cost_eur_per_hr"]["min"], ".2f"), "Cost max": _fmt(a["cost_eur_per_hr"]["max"], ".2f"),
+                     "Raw feas% (mean+-SD)": ms(a["stages"]["raw"]["feasible_pct_over_runs"]),
+                     "Final feas% (mean+-SD)": ms(a["stages"]["final"]["feasible_pct_over_runs"])})
+    print(pd.DataFrame(rows).to_string(index=False) + "\n")
+
+
+def save_performance_report(output_dir, grid_name, net_id, seeds, pipeline, formulator_resolved, payloads, groups, hash_basis):
+    ex = next(p for k, p in payloads.items() if k.startswith("Discrete Exact"))
+    ip = next(p for k, p in payloads.items() if k.startswith("Classical IP"))
+    comp = next((c for p in payloads.values() if (c := _metadata(p).get("problem_complexity")) and "quantum_domain_qubo" in c), {})
+    ghash = config_hash({**hash_basis, "seeds": list(seeds)})
+    report = {
+        "created_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+        "grid": grid_name, "network_fingerprint": net_id, "seeds": list(seeds), "pipeline": pipeline,
+        "formulator_settings": formulator_resolved,
+        "problem": {k: comp.get(k) for k in ("formulation", "encoding", "quantum_domain_qubo", "hardware_limits", "penalties")},
+        "references": {
+            "classical_ip": {"status": _status(ip), "cost_eur_per_hr": _cost(ip)},
+            "discrete_exact_primary": {"status": _status(ex), "cost_eur_per_hr": _cost(ex),
+                                       "feasibility": {k: v for k, v in _feas(ex).items() if k not in ("line_flows_mw", "bus_angles_rad")}},
+            "discrete_exact_strict": ((_metadata(ex).get("algorithmic_metrics") or {}).get("solver_stats") or {}).get("strict_reference")},
+        "groups": groups}
+    path = os.path.join(output_dir, f"run_performance_report_h{ghash[:8]}.json")
+    save_payload(report, path)
+    print(f"Performance report: {path}")
+    return path
+
+
+###############################################################################################################
+#                                           Console summary tables
+###############################################################################################################
 
 def print_execution_summary(payloads: dict, config: dict = None):
-    """Parses saved payloads and prints pivot tables of key OPF metrics and hardware complexity."""
-    print("\n" + "="*110)
-    print(" PIPELINE EXECUTION SUMMARY ".center(110, "="))
-    print("="*110)
-
+    print("\n" + " PIPELINE EXECUTION SUMMARY ".center(110, "="))
     ref_ip = next((_cost(p) for k, p in payloads.items() if k.startswith("Classical IP") and _usable(p)), None)
     ref_ex = next((_cost(p) for k, p in payloads.items() if k.startswith("Discrete Exact") and _usable(p)), None)
 
-    rows_perf = []
-    rows_res = []
-
-    for solver_name, payload in payloads.items():
-        opf_sol = _solution(payload)
-        opf_meta = _metadata(payload)
-
-        # --- 1. Performance & Economics Table ---
-        opf_cost = opf_sol.get("cost_eur_per_hr")
-
-        slack_mw = None
-        if opf_sol.get("slack_dispatch_mw"):
-            slack_mw = sum(d.get("p_mw", 0.0) for d in opf_sol["slack_dispatch_mw"].values())
-
-        pf_loading = None
-        if opf_sol.get("grid_state"):
-            pf_loading = opf_sol["grid_state"].get("max_line_loading_percent")
-
-        feasible = ((opf_sol.get("grid_state") or {}).get("feasibility") or {}).get("is_feasible")
-        exec_time = round((opf_meta.get("execution_time_seconds") or {}).get("total", 0.0), 4)
-        status = _status(payload)
-        usable = _usable(payload)
-        is_ip = solver_name.startswith("Classical IP")
-
+    rows_perf, rows_feas, rows_hw = [], [], []
+    for name, payload in payloads.items():
+        sol, meta, feas = _solution(payload), _metadata(payload), _feas(payload)
+        cost, status, usable = _cost(payload), _status(payload), _usable(payload)
+        is_ip, is_ex = name.startswith("Classical IP"), name.startswith("Discrete Exact")
+        ok = feas.get("is_feasible")
         rows_perf.append({
-            "Solver": solver_name,
-            "OPF Status": status if len(status) <= 38 else status[:35] + "...",
-            "Feasible": "N/A" if feasible is None else ("yes" if feasible else "no"),
-            "Cost (EUR/hr)": f"{opf_cost:.2f}" if opf_cost is not None else "N/A",
-            "Gap vs IP (%)": "-" if is_ip else (_fmt(_gap(opf_cost, ref_ip), "+.2f") if usable else "N/A"),
-            "Gap vs Exact (%)": "-" if solver_name.startswith("Discrete Exact") else (_fmt(_gap(opf_cost, ref_ex), "+.2f") if usable else "N/A"),
-            "Slack (MW)": f"{slack_mw:.2f}" if slack_mw is not None else "N/A",
-            "Max Load (%)": f"{pf_loading:.2f}" if pf_loading is not None else "N/A",
-            "Time (s)": exec_time
-        })
-
-        # --- 2. Hardware & Complexity Table ---
+            "Solver": name, "OPF Status": status if len(status) <= 38 else status[:35] + "...",
+            "Feasible": "N/A" if ok is None else ("yes" if ok else "no"),
+            "Cost (EUR/hr)": _fmt(cost, ".2f"),
+            "Gap vs IP (%)": "-" if is_ip else (_fmt(_gap(cost, ref_ip), "+.2f") if usable else "N/A"),
+            "Gap vs Exact (%)": "-" if is_ex else (_fmt(_gap(cost, ref_ex), "+.2f") if usable else "N/A"),
+            "Slack (MW)": _fmt(_slack_total(sol), ".2f"),
+            "Max Load (%)": _fmt((sol.get("grid_state") or {}).get("max_line_loading_percent"), ".2f"),
+            "Time (s)": round((meta.get("execution_time_seconds") or {}).get("total", 0.0), 4)})
+        rows_feas.append({
+            "Solver": name, "Tol (MW)": _fmt(feas.get("tolerance_mw"), ".3g"),
+            "Raw imbalance (MW)": _fmt(feas.get("raw_imbalance_mw"), "+.3f"),
+            "Max line viol (MW)": _fmt(feas.get("max_line_violation_mw"), ".3f"),
+            "Gen (MW)": _fmt(feas.get("total_generation_mw"), ".2f"), "Load (MW)": _fmt(feas.get("total_load_mw"), ".2f")})
         if not is_ip:
-            comp = opf_meta.get("problem_complexity") or {}
-            hw = opf_meta.get("hardware_metrics") or {}
-            alg = opf_meta.get("algorithmic_metrics") or {}
+            comp, hw = meta.get("problem_complexity") or {}, meta.get("hardware_metrics") or {}
+            stq, stats = _stage_quality(meta)
+            qd = comp.get("quantum_domain_qubo") or {}
+            dr = (comp.get("hardware_limits") or {}).get("ising_dynamic_range")
+            risk = (meta.get("hardware_feasibility_report") or {}).get("at_risk_fraction")
+            cb = _chain_break(stats)
+            rows_hw.append({
+                "Solver": name, "Form": comp.get("formulation", "N/A"), "Enc": comp.get("encoding", "N/A"),
+                "Prec": (config or {}).get("mw_precision", "N/A"),
+                "L-Qubits": qd.get("total_logical_qubits", "N/A"),
+                "P-Qubits": hw.get("physical_qubits", "N/A"), "Max-Chain": hw.get("max_chain_length", "N/A"),
+                "Density": _fmt(qd.get("density_percent"), ".1f") + "%", "Dyn-Range": _fmt(dr, ",.1f"),
+                "At-Risk": _fmt(None if risk is None else risk * 100, ".2f") + "%",
+                "Chain-Break": _fmt(None if cb is None else cb * 100, ".3f") + "%",
+                "Raw Feas%": _fmt((stq.get("raw") or {}).get("feasible_pct"), ".1f"),
+                "Final Feas%": _fmt((stq.get("final") or {}).get("feasible_pct"), ".1f"),
+                "Stage": stats.get("selected_stage", "N/A")})
 
-            feas = opf_meta.get("hardware_feasibility_report") or {}
-
-            form = comp.get("formulation", "N/A")
-            enc = comp.get("encoding", "N/A")
-            prec = config.get("mw_precision", "N/A") if config else "N/A"
-
-            q_domain = comp.get("quantum_domain_qubo") or {}
-            l_qub = q_domain.get("total_logical_qubits", "N/A")
-            dens = q_domain.get("density_percent", "N/A")
-
-            hw_limits = comp.get("hardware_limits") or {}
-            dr = hw_limits.get("ising_dynamic_range", "N/A")
-
-            p_qub = hw.get("physical_qubits", "N/A")
-            max_chain = hw.get("max_chain_length", "N/A")
-
-            sampler_stats = alg.get("sampler_stats") or {}
-            cb_frac = sampler_stats.get("mean_chain_break_fraction_raw", sampler_stats.get("mean_chain_break_fraction"))
-            cb = f"{cb_frac * 100:.3f}%" if cb_frac is not None else "N/A"
-
-            risk_frac = feas.get("at_risk_fraction")
-            risk = f"{risk_frac * 100:.2f}%" if risk_frac is not None else "N/A"
-
-            dens_str = f"{dens}%" if isinstance(dens, (int, float)) else "N/A"
-            dr_str = f"{dr:,.1f}" if isinstance(dr, (int, float)) else "N/A"
-
-            stq = sampler_stats.get("stage_quality") or {}
-            raw_f = (stq.get("raw") or {}).get("feasible_pct")
-            fin_f = (stq.get("final") or {}).get("feasible_pct")
-
-            rows_res.append({
-                "Solver": solver_name,
-                "Form": form,
-                "Enc": enc,
-                "Prec": prec,
-                "L-Qubits": l_qub,
-                "P-Qubits": p_qub,
-                "Max-Chain": max_chain,
-                "Density": dens_str,
-                "Dyn-Range": dr_str,
-                "At-Risk": risk,
-                "Chain-Break": cb,
-                "Raw Feas%": _fmt(raw_f, ".1f"),
-                "Final Feas%": _fmt(fin_f, ".1f"),
-                "Stage": sampler_stats.get("selected_stage", "N/A"),
-            })
-
-    # Print First Table
-    df_perf = pd.DataFrame(rows_perf)
-    print(df_perf.to_string(index=False))
-    print("  (gaps compare cost only: the feasibility tolerance equals the dispatch precision, so small negative gaps are not improvements)")
-
-    # Print Second Table
-    print("\n" + "-"*110)
-    print(" QUBO COMPLEXITY & HARDWARE METRICS ".center(110, "-"))
-    print("-" * 110)
-    if rows_res:
-        df_res = pd.DataFrame(rows_res)
-        print(df_res.to_string(index=False))
-    else:
-        print("No QUBO solvers executed to report hardware metrics.")
-    print("="*110 + "\n")
+    print(pd.DataFrame(rows_perf).to_string(index=False))
+    print("  (gaps compare cost only: a negative gap is not an improvement when the tolerance is large, see below)")
+    print("\n" + " FEASIBILITY OF THE REPORTED SOLUTION ".center(110, "-"))
+    print(pd.DataFrame(rows_feas).to_string(index=False))
+    for name, payload in payloads.items():
+        strict = (((_metadata(payload).get("algorithmic_metrics") or {}).get("solver_stats") or {}).get("strict_reference"))
+        if name.startswith("Discrete Exact") and strict is not None:
+            print(f"  {name} strict reference: {json.dumps(strict, default=_json_default)[:300]}")
+    print("\n" + " QUBO COMPLEXITY & HARDWARE METRICS ".center(110, "-"))
+    print(pd.DataFrame(rows_hw).to_string(index=False) if rows_hw else "No QUBO solvers executed.")
+    print("=" * 110 + "\n")
 
 
 ###############################################################################################################
 #                                           Runner
 ###############################################################################################################
 
+def _grid_name(info, net):
+    name = str(info.get("network_name") or getattr(net, "name", None) or "").strip().replace(" ", "_").replace("/", "_").lower()
+    if not name:
+        print("[Warning] no network name found: using the folder 'unknown_grid' (file names still carry the config hash)")
+        name = "unknown_grid"
+    return name
+
+
 def run_pipeline(formulator_config, pristine_net, num_reads=500, num_sweeps=2000, trotter_slices=16, *,
-                 emulator_config=None, cache="match", output_root="output", emulator_tag=None):
+                 emulator_config=None, sa_config=None, exact_config=None,
+                 seed=None, seeds=None, cache="match", output_root="output", emulator_tag=None):
     """
-    formulator_config : QuboFormulator options (formulation, encoding, mw_precision, ...), shared by every QUBO-based step.
-    emulator_config   : extra EmulatedQPUSolver arguments (sampler, postprocess, hardware_profile, dac_bits, sampler_kwargs,
-                        emulator_kwargs, sample_kwargs, seed, ...). They override the defaults built from the arguments above
-                        (sampler defaults to "sa").
-    cache             : "match" (default) reuse a saved payload only if it was produced by the same configuration,
-                        "any" reuse whatever file exists (old behaviour), "off" always re-run.
-                        The signature covers the network and the settings, NOT the solver code: use cache="off" after
-                        changing a solver module.
-    output_root       : payloads go to <output_root>/<grid name>/.
-    emulator_tag      : appended to the emulator file name so that several emulator configurations can sit side by side.
-    Returns the dictionary of payloads (the same ones the summary prints).
+    formulator_config : QuboFormulator options shared by the exact, logical-SA and emulator steps.
+    emulator_config / sa_config / exact_config : the remaining arguments of each solver. Every __init__ parameter
+                        must be written explicitly (the run raises otherwise); 'seed' is set only here.
+    seed / seeds      : seed=int -> one run; seeds=[...] -> those seeds; both None -> DEFAULT_SEEDS.
+    cache             : "match" reuse a payload only if configuration AND solver code are unchanged;
+                        "any" reuse any file with the same hashed name; "off" always re-run.
+    output_root       : files go to <output_root>/<grid>/ :
+                        per-run payloads, run_report_<time>.json (reproducibility),
+                        run_performance_report_h<hash>.json (results of all seeds + averages).
+    Returns {label: payload}; stochastic steps are labelled "... [seed k]".
     """
     if cache not in ("match", "any", "off"):
         raise ValueError("cache must be 'match', 'any' or 'off'")
+    if seed is not None and seeds is not None:
+        raise ValueError("give either seed or seeds, not both")
+    seed_list = [seed] if seed is not None else list(DEFAULT_SEEDS if seeds is None else seeds)
+    if not seed_list or len(set(seed_list)) != len(seed_list):
+        raise ValueError(f"seeds must be a non-empty list without duplicates, got {seed_list}")
+    emulator_config, sa_config, exact_config = dict(emulator_config or {}), dict(sa_config or {}), dict(exact_config or {})
+    formulator_config = dict(formulator_config or {})
+    for nm, cfg in (("emulator_config", emulator_config), ("sa_config", sa_config)):
+        if "seed" in cfg:
+            raise ValueError(f"'seed' must not be set in {nm}: pass seed=... / seeds=[...] to run_pipeline")
+
     t_pipeline = time.time()
 
-    # ------------------------------------------------------------------------------------------------------------------------------------ #
-    # STEP 1: Initialize the problem and enforce rules
-    # ------------------------------------------------------------------------------------------------------------------------------------ #
-    original_problem_parameters = extract_network_info(pristine_net)
-    grid_name = original_problem_parameters.get("network_name", "unknown_grid").replace(" ", "_").lower()
-
+    # ---- problem: work on a copy, apply the ext_grid rule, THEN describe and fingerprint it ------------------------
+    net0 = copy.deepcopy(pristine_net)
+    if not net0.ext_grid.empty:
+        net0.ext_grid["min_p_mw"] = 0.0
+    problem_parameters = extract_network_info(net0)
+    grid_name, net_id = _grid_name(problem_parameters, net0), network_fingerprint(net0)
     output_dir = os.path.join(output_root, grid_name)
     os.makedirs(output_dir, exist_ok=True)
 
-    if not pristine_net.ext_grid.empty:
-        pristine_net.ext_grid['min_p_mw'] = 0.0
-
-    net_id = network_fingerprint(pristine_net)       # computed AFTER the ext_grid rule, it is part of the problem
-
-    # Setup naming configurations
     form_type = formulator_config.get("formulation", "dc_ptdf")
-    prec = formulator_config.get("mw_precision", 10.0)
-    encoding_type = formulator_config.get("encoding", "radix")
-    tail = f"{form_type}_enc_{encoding_type}_prec_{prec}"
+    tail = f"{form_type}_enc_{formulator_config.get('encoding', 'radix')}_prec_{formulator_config.get('mw_precision', 10.0)}"
+    print(f"Network '{grid_name}' (fingerprint {net_id}) | {tail} | cache='{cache}' | seeds {seed_list}")
 
-    print(f"Network '{grid_name}' (fingerprint {net_id}) | formulation {form_type}, encoding {encoding_type}, precision {prec} MW | cache='{cache}'")
+    # ---- resolved configurations ---------------------------------------------------------------------------------
+    ip_args = {"formulation": "dc"}
+    exact_args = {**formulator_config, **exact_config}
+    sa_base = {**formulator_config, "num_reads": num_reads, "num_sweeps": num_sweeps, **sa_config}
+    emu_base = {**formulator_config, "num_reads": num_reads, "num_sweeps": num_sweeps,
+                "trotter_slices": trotter_slices, "sampler": "sa", **emulator_config}
+    sampler_name = emu_base["sampler"]
 
-    # ------------------------------------------------------------------------------------------------------------------------------------ #
-    # STEP 2: Continuous Ground Truth (Classical IP OPF)
-    # ------------------------------------------------------------------------------------------------------------------------------------ #
-    def _solve_ip():
-        return ClassicalIPSolver(formulation="dc").solve_opf(copy.deepcopy(pristine_net))
+    res_ip, ex_ip = resolve_config(ClassicalIPSolver, ip_args, "Classical IP", complete=False)
+    res_ex, ex_ex = resolve_config(ExactDiscreteSolver, exact_args, "Discrete Exact")
+    res_sa, ex_sa = resolve_config(SimulatedAnnealingSolver, {**sa_base, "seed": seed_list[0]}, "Logical SA")
+    res_em, ex_em = resolve_config(EmulatedQPUSolver, {**emu_base, "seed": seed_list[0]}, "Emulated QPU")
+    seed_note = f"per run: {seed_list}"
 
-    ground_truth_payload = _run_step(
-        "Classical IP (dc)", os.path.join(output_dir, "classical_ip_dc.json"),
-        {"step": "classical_ip", "formulation": "dc", "network": net_id},
-        original_problem_parameters, _solve_ip, cache)
+    #for title, r, e, note in (("Classical IP", res_ip, ex_ip, None), ("Discrete Exact", res_ex, ex_ex, None),
+    #                          ("Logical SA", res_sa, ex_sa, seed_note), ("Emulated QPU", res_em, ex_em, seed_note)):
+    #    print_config(title, r, e, note)
+    #print()
 
-    # ------------------------------------------------------------------------------------------------------------------------------------ #
-    # STEP 3: Discrete solvers on the QUBO, without hardware effects (both PLACEHOLDERS for now)
-    # ------------------------------------------------------------------------------------------------------------------------------------ #
+    fp = {"classical_ip": code_fingerprint(ClassicalIPSolver), "discrete_exact": code_fingerprint(ExactDiscreteSolver),
+          "logical_sa": code_fingerprint(SimulatedAnnealingSolver), "emulator": code_fingerprint(EmulatedQPUSolver)}
+    ver = _versions()
 
-    # 3a. Discrete exact: the true optimum of the discretised problem
-    exact_payload = _run_step(
-        f"Discrete Exact ({form_type})", os.path.join(output_dir, f"discrete_exact_{tail}.json"),
-        {"step": "discrete_exact", "network": net_id, "formulator_config": formulator_config, "exact_config": exact_config},
-        original_problem_parameters,
-        lambda: solve_discrete_exact(copy.deepcopy(pristine_net), formulator_config, exact_config), cache)
-    
-    # 3b. Logical SA: search error of a classical annealer on the discretised problem
-    sa_payload = _run_step(
-        f"Logical SA ({form_type})", os.path.join(output_dir, f"sa_{tail}.json"),
-        {"step": "logical_sa", "network": net_id, "formulator_config": formulator_config,
-         "num_reads": num_reads, "num_sweeps": num_sweeps, "sa_config": sa_config},
-        original_problem_parameters,
-        lambda: solve_logical_sa(copy.deepcopy(pristine_net), formulator_config, num_reads, num_sweeps, sa_config), cache)
+    payloads, files, audits = {}, {}, {}
+    runs = {"sa": {}, "emu": {}}
 
-    # ------------------------------------------------------------------------------------------------------------------------------------ #
-    # STEP 4: Hardware-Aware Analog Simulation (Emulated QPU)
-    # ------------------------------------------------------------------------------------------------------------------------------------ #
-    emu_args = {**formulator_config, "num_reads": num_reads, "num_sweeps": num_sweeps,
-                "trotter_slices": trotter_slices, "sampler": "sa"}
-    emu_args.update(emulator_config or {})
-    sampler_name = emu_args["sampler"]
-    suffix = f"_{emulator_tag}" if emulator_tag else ""
-    filename_emu = os.path.join(output_dir, f"sqa_{sampler_name}_{tail}{suffix}.json")   # the legacy name is sqa_sa_<...>.json
+    def step(label, stem, kind, solver_cls, args, code_key, *, seed=None, tag=None):
+        resolved, _ = resolve_config(solver_cls, args, label, complete=False)
+        payloads[label], files[label] = _run_step(
+            label, output_dir, stem,
+            {"step": kind, "network": net_id, "config": resolved, "code": fp[code_key]["hash"], "versions": ver},
+            problem_parameters, lambda: solver_cls(**args).solve_opf(copy.deepcopy(net0)), cache, seed=seed, tag=tag)
+        audits[label] = audit_settings(resolved, payloads[label])
+        return payloads[label], files[label]
 
-    def _solve_emulator():
-        return EmulatedQPUSolver(**emu_args).solve_opf(copy.deepcopy(pristine_net))
+    # ---- deterministic steps (once) --------------------------------------------------------------------------------
+    step("Classical IP (dc)", "classical_ip_dc", "classical_ip", ClassicalIPSolver, ip_args, "classical_ip")
+    step(f"Discrete Exact ({form_type})", f"discrete_exact_{tail}", "discrete_exact", ExactDiscreteSolver, exact_args, "discrete_exact")
 
-    emu_payload = _run_step(
-        f"Emulated QPU ({sampler_name.upper()})", filename_emu,
-        {"step": "emulator", "network": net_id, "emulator_args": emu_args},
-        original_problem_parameters, _solve_emulator, cache)
+    # ---- stochastic steps (once per seed) --------------------------------------------------------------------------
+    for s in seed_list:
+        runs["sa"][s] = step(f"Logical SA ({form_type}) [seed {s}]", f"sa_{tail}", "logical_sa",
+                             SimulatedAnnealingSolver, {**sa_base, "seed": s}, "logical_sa", seed=s)
+        runs["emu"][s] = step(f"Emulated QPU ({sampler_name.upper()}) [seed {s}]", f"sqa_{sampler_name}_{tail}", "emulator",
+                              EmulatedQPUSolver, {**emu_base, "seed": s}, "emulator", seed=s, tag=emulator_tag)
 
-    # ------------------------------------------------------------------------------------------------------------------------------------ #
-    # STEP 5: Execution Summary
-    # ------------------------------------------------------------------------------------------------------------------------------------ #
-    all_payloads = {
-        "Classical IP (dc)": ground_truth_payload,
-        f"Discrete Exact ({form_type})": exact_payload,
-        f"Logical SA ({form_type})": sa_payload,
-        f"Emulated QPU ({sampler_name.upper()})": emu_payload
-    }
+    # ---- reports ---------------------------------------------------------------------------------------------------
+    refs = {"classical_ip_cost": _cost(payloads["Classical IP (dc)"]) if _usable(payloads["Classical IP (dc)"]) else None,
+            "discrete_exact_cost": _cost(payloads[f"Discrete Exact ({form_type})"]) if _usable(payloads[f"Discrete Exact ({form_type})"]) else None}
+    fkeys = set(formulator_config)
+    groups = [_group_summary(f"Logical SA ({form_type})", runs["sa"], res_sa, fkeys, refs),
+              _group_summary(f"Emulated QPU ({sampler_name.upper()})", runs["emu"], res_em, fkeys, refs)]
 
-    print_execution_summary(all_payloads, formulator_config)
-    print(f"Pipeline time: {round(time.time() - t_pipeline, 4)} seconds")
-    return all_payloads
+    print_execution_summary(payloads, formulator_config)
+    print_seed_aggregate(groups)
+    print_audit(audits)
+
+    no_seed = lambda d: {k: v for k, v in d.items() if k != "seed"}
+    pipeline = {"num_reads": num_reads, "num_sweeps": num_sweeps, "trotter_slices": trotter_slices, "cache": cache}
+    perf_path = save_performance_report(
+        output_dir, grid_name, net_id, seed_list, pipeline, {k: v for k, v in res_em.items() if k in fkeys}, payloads, groups,
+        {"sa": no_seed(res_sa), "emu": no_seed(res_em), "code": fp, "versions": ver, "network": net_id})
+
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    report_path = os.path.join(output_dir, f"run_report_{stamp}.json")
+    save_payload({
+        "created_utc": stamp, "grid": grid_name, "network_fingerprint": net_id, "seeds": seed_list,
+        "pipeline": {**pipeline, "emulator_tag": emulator_tag},
+        "resolved_configs": {"classical_ip": res_ip, "discrete_exact": res_ex,
+                             "logical_sa": {**res_sa, "seed": seed_note}, "emulator": {**res_em, "seed": seed_note}},
+        "code": fp, "versions": ver, "python": sys.version.split()[0], "platform": platform.platform(),
+        "files": files, "performance_report": perf_path,
+        "settings_audit_problems": {
+            "mismatches": {k: a["mismatched"] for k, a in audits.items() if a["mismatched"]},
+            "never_reported_by_modules": sorted({n for a in audits.values() for n in a["not_reported"]})}}, report_path)
+    print(f"Run report: {report_path}")
+    print(f"Pipeline time: {time.time() - t_pipeline:.1f} s")
+    return payloads
+
 
 ###############################################################################################################
-#                               Execution Block
+#                                           Execution Block
 ###############################################################################################################
 
 if __name__ == "__main__":
-    default_config = {
-        "formulation": "dc_ptdf",
-        "encoding": "radix",
-        "mw_precision": 10.0,
+    NUM_READS = 1000
+    NUM_SWEEPS = 10000
+
+    # Every parameter of each solver must be written here; the run raises if one is missing.
+    FORMULATOR_CONFIG = {                                        # shared by exact / logical SA / emulator
+        "formulation": "dc_ptdf", "encoding": "radix", "mw_precision": 10.0,
+        "angle_precision": None,
+        "penalty_balance": None, "penalty_line": None,           # None = auto (resolved values in complexity.penalties)
+        "penalty_safety": 1.5, "penalty_mode": "heuristic",
+        "ptdf_threshold": 0.05, "ptdf_rel_threshold": None, "ptdf_round_to": None,
+        "feasibility_tol_mw": None,                              # None -> mw_precision
+        "rebalance_slack": True, "scale_line_constraints": True,
+        "smart_slack_side": True, "slack_precision_factor": 1.0,
+        "decode_with_full_ptdf": True, "snap_weights": True,
+        "ext_fallback_mult": 2.0, "risk_noise_frac": 0.03125,
+        "theta_smart_slack": True, "single_reference_angle": True, "bounded_mu": 4,
+    }
+    SA_CONFIG = {"max_decode": None, "postprocess": None, "sampler_kwargs": None}
+
+    EXACT_CONFIG = {"time_limit_s": 600.0, "mip_rel_gap": 0.0, "max_values_per_asset": 20000,
+                    "compute_strict": True, "balance_tol_mw": None, "line_tol_mw": None}
+    
+    EMULATOR_CONFIG = {
+        "hardware_profile": None,                                # None = wrapper default (Z12)
+        "sampler": "sa", "postprocess": "logical",
+        "dac_bits": 5, "ice_sigma_h": 0.01, "ice_sigma_j": 0.01, "use_extended_j": True,
+        "reads_per_programming": 100, "chain_break_method": "majority",
+        "relative_chain_multiplier": 1.0,
+        "embedding_methods": ["clique", "minorminer"], "embedding_seeds": [0, 1, 2],
+        "embedding_timeout": 240.0, "embedding_select_key": ["physical", "max_chain"],
+        "include_emulator_record": True,
+        "sampler_kwargs": None, "emulator_kwargs": None, "sample_kwargs": None,
     }
 
-    num_reads = 1000
-    num_sweeps = 10000
-
-    # Optional emulator settings (anything EmulatedQPUSolver accepts), for example:
-    # emulator_config = dict(sampler="sa", postprocess="logical", dac_bits=8, seed=1)
-
-    run_pipeline(default_config, pn.case5(), num_reads=num_reads, num_sweeps=num_sweeps)
+    # seed=None -> DEFAULT_SEEDS (top of the file); seed=11 -> one run; seeds=[1, 2] -> those seeds.
+    run_pipeline(FORMULATOR_CONFIG, pn.case5(), num_reads=NUM_READS, num_sweeps=NUM_SWEEPS,
+                 emulator_config=EMULATOR_CONFIG, sa_config=SA_CONFIG, exact_config=EXACT_CONFIG,
+                 seed=None, cache="match", output_root="output")
