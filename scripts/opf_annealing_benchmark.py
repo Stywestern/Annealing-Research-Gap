@@ -13,6 +13,7 @@ import os
 import platform
 import sys
 import time
+from zoneinfo import ZoneInfo
 import traceback
 
 import numpy as np
@@ -425,7 +426,7 @@ def print_seed_aggregate(groups):
     print(pd.DataFrame(rows).to_string(index=False) + "\n")
 
 
-def save_performance_report(output_dir, grid_name, net_id, seeds, pipeline, formulator_resolved, payloads, groups, hash_basis):
+def save_performance_report(output_dir, grid_name, net_id, seeds, pipeline, formulator_resolved, payloads, groups, hash_basis, tag):
     ex = next(p for k, p in payloads.items() if k.startswith("Discrete Exact"))
     ip = next(p for k, p in payloads.items() if k.startswith("Classical IP"))
     comp = next((c for p in payloads.values() if (c := _metadata(p).get("problem_complexity")) and "quantum_domain_qubo" in c), {})
@@ -434,14 +435,15 @@ def save_performance_report(output_dir, grid_name, net_id, seeds, pipeline, form
         "created_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
         "grid": grid_name, "network_fingerprint": net_id, "seeds": list(seeds), "pipeline": pipeline,
         "formulator_settings": formulator_resolved,
-        "problem": {k: comp.get(k) for k in ("formulation", "encoding", "quantum_domain_qubo", "hardware_limits", "penalties")},
+        "problem": {k: comp.get(k) for k in ("formulation", "encoding", "quantum_domain_qubo", "hardware_limits", "penalties", "variables")},
         "references": {
             "classical_ip": {"status": _status(ip), "cost_eur_per_hr": _cost(ip)},
             "discrete_exact_primary": {"status": _status(ex), "cost_eur_per_hr": _cost(ex),
                                        "feasibility": {k: v for k, v in _feas(ex).items() if k not in ("line_flows_mw", "bus_angles_rad")}},
             "discrete_exact_strict": ((_metadata(ex).get("algorithmic_metrics") or {}).get("solver_stats") or {}).get("strict_reference")},
         "groups": groups}
-    path = os.path.join(output_dir, f"run_performance_report_h{ghash[:8]}.json")
+
+    path = os.path.join(output_dir, f"run_performance_report_{tag}_h{ghash[:8]}.json")
     save_payload(report, path)
     print(f"Performance report: {path}")
     return path
@@ -462,6 +464,7 @@ def print_execution_summary(payloads: dict, config: dict = None):
         cost, status, usable = _cost(payload), _status(payload), _usable(payload)
         is_ip, is_ex = name.startswith("Classical IP"), name.startswith("Discrete Exact")
         ok = feas.get("is_feasible")
+
         rows_perf.append({
             "Solver": name, "OPF Status": status if len(status) <= 38 else status[:35] + "...",
             "Feasible": "N/A" if ok is None else ("yes" if ok else "no"),
@@ -481,16 +484,17 @@ def print_execution_summary(payloads: dict, config: dict = None):
             stq, stats = _stage_quality(meta)
             qd = comp.get("quantum_domain_qubo") or {}
             dr = (comp.get("hardware_limits") or {}).get("ising_dynamic_range")
-            risk = (meta.get("hardware_feasibility_report") or {}).get("at_risk_fraction")
+            zeroed, prog_dr = hw.get("problem_J_zeroed_pct"), hw.get("dynamic_range_programmed")
+            pct = lambda v, s: "N/A" if v is None else format(v, s) + "%"
             cb = _chain_break(stats)
             rows_hw.append({
                 "Solver": name, "Form": comp.get("formulation", "N/A"), "Enc": comp.get("encoding", "N/A"),
                 "Prec": (config or {}).get("mw_precision", "N/A"),
                 "L-Qubits": qd.get("total_logical_qubits", "N/A"),
                 "P-Qubits": hw.get("physical_qubits", "N/A"), "Max-Chain": hw.get("max_chain_length", "N/A"),
-                "Density": _fmt(qd.get("density_percent"), ".1f") + "%", "Dyn-Range": _fmt(dr, ",.1f"),
-                "At-Risk": _fmt(None if risk is None else risk * 100, ".2f") + "%",
-                "Chain-Break": _fmt(None if cb is None else cb * 100, ".3f") + "%",
+                "Density": pct(qd.get("density_percent"), ".1f"), "Dyn-Range": _fmt(dr, ",.1f"),
+                "J-Zeroed": pct(zeroed, ".1f"), "Prog-DR": _fmt(prog_dr, ".1f"),
+                "Chain-Break": pct(None if cb is None else cb * 100, ".3f"),
                 "Raw Feas%": _fmt((stq.get("raw") or {}).get("feasible_pct"), ".1f"),
                 "Final Feas%": _fmt((stq.get("final") or {}).get("feasible_pct"), ".1f"),
                 "Stage": stats.get("selected_stage", "N/A")})
@@ -519,8 +523,13 @@ def _grid_name(info, net):
         name = "unknown_grid"
     return name
 
+def config_tag(cfg):
+    """P10R = formulation (P ptdf / T theta) + precision in MW + encoding (R radix / U unary / B bounded)."""
+    form = {"dc": "P", "dc_ptdf": "P", "dc_theta": "T"}.get(cfg.get("formulation", "dc_ptdf"), "X")
+    return f"{form}{cfg.get('mw_precision', 10.0):g}{cfg.get('encoding', 'radix')[0].upper()}"
 
-def run_pipeline(formulator_config, pristine_net, num_reads=500, num_sweeps=2000, trotter_slices=16, *,
+
+def run_pipeline(formulator_config, pristine_net, num_reads=500, num_sweeps=2000, *,
                  emulator_config=None, sa_config=None, exact_config=None,
                  seed=None, seeds=None, cache="match", output_root="output", emulator_tag=None):
     """
@@ -561,14 +570,14 @@ def run_pipeline(formulator_config, pristine_net, num_reads=500, num_sweeps=2000
 
     form_type = formulator_config.get("formulation", "dc_ptdf")
     tail = f"{form_type}_enc_{formulator_config.get('encoding', 'radix')}_prec_{formulator_config.get('mw_precision', 10.0)}"
+    tag = config_tag(formulator_config)
     print(f"Network '{grid_name}' (fingerprint {net_id}) | {tail} | cache='{cache}' | seeds {seed_list}")
 
     # ---- resolved configurations ---------------------------------------------------------------------------------
     ip_args = {"formulation": "dc"}
     exact_args = {**formulator_config, **exact_config}
     sa_base = {**formulator_config, "num_reads": num_reads, "num_sweeps": num_sweeps, **sa_config}
-    emu_base = {**formulator_config, "num_reads": num_reads, "num_sweeps": num_sweeps,
-                "trotter_slices": trotter_slices, "sampler": "sa", **emulator_config}
+    emu_base = {**formulator_config, "num_reads": num_reads, "num_sweeps": num_sweeps, "sampler": "sa", **emulator_config}
     sampler_name = emu_base["sampler"]
 
     res_ip, ex_ip = resolve_config(ClassicalIPSolver, ip_args, "Classical IP", complete=False)
@@ -621,13 +630,13 @@ def run_pipeline(formulator_config, pristine_net, num_reads=500, num_sweeps=2000
     print_audit(audits)
 
     no_seed = lambda d: {k: v for k, v in d.items() if k != "seed"}
-    pipeline = {"num_reads": num_reads, "num_sweeps": num_sweeps, "trotter_slices": trotter_slices, "cache": cache}
+    pipeline = {"num_reads": num_reads, "num_sweeps": num_sweeps, "cache": cache}
     perf_path = save_performance_report(
         output_dir, grid_name, net_id, seed_list, pipeline, {k: v for k, v in res_em.items() if k in fkeys}, payloads, groups,
-        {"sa": no_seed(res_sa), "emu": no_seed(res_em), "code": fp, "versions": ver, "network": net_id})
+        {"sa": no_seed(res_sa), "emu": no_seed(res_em), "code": fp, "versions": ver, "network": net_id}, tag)
 
-    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    report_path = os.path.join(output_dir, f"run_report_{stamp}.json")
+    stamp = datetime.datetime.now(ZoneInfo("Europe/Istanbul")).strftime("%H:%M:%S")
+    report_path = os.path.join(output_dir, f"run_report_{tag}_{stamp}.json")
     save_payload({
         "created_utc": stamp, "grid": grid_name, "network_fingerprint": net_id, "seeds": seed_list,
         "pipeline": {**pipeline, "emulator_tag": emulator_tag},
@@ -653,7 +662,7 @@ if __name__ == "__main__":
 
     # Every parameter of each solver must be written here; the run raises if one is missing.
     FORMULATOR_CONFIG = {                                        # shared by exact / logical SA / emulator
-        "formulation": "dc_ptdf", "encoding": "radix", "mw_precision": 10.0,
+        "formulation": "dc_ptdf", "encoding": "bounded", "mw_precision": 10.0,
         "angle_precision": None,
         "penalty_balance": None, "penalty_line": None,           # None = auto (resolved values in complexity.penalties)
         "penalty_safety": 1.5, "penalty_mode": "heuristic",
@@ -661,9 +670,10 @@ if __name__ == "__main__":
         "feasibility_tol_mw": None,                              # None -> mw_precision
         "rebalance_slack": True, "scale_line_constraints": True,
         "smart_slack_side": True, "slack_precision_factor": 1.0,
+        "tighten_bounds": True, "presolve_line_screen": True,
         "decode_with_full_ptdf": True, "snap_weights": True,
         "ext_fallback_mult": 2.0, "risk_noise_frac": 0.03125,
-        "theta_smart_slack": True, "single_reference_angle": True, "bounded_mu": 4,
+        "theta_smart_slack": True, "single_reference_angle": True, "bounded_mu": 8,
     }
     SA_CONFIG = {"max_decode": None, "postprocess": None, "sampler_kwargs": None}
 

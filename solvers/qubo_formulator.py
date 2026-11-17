@@ -32,7 +32,7 @@ class QuboFormulator:
                  scale_line_constraints=True, smart_slack_side=True, slack_precision_factor=1.0, 
                  decode_with_full_ptdf=True, ptdf_rel_threshold=None, ptdf_round_to=None, 
                  snap_weights=True, ext_fallback_mult=2.0, risk_noise_frac=0.03125, theta_smart_slack=True, single_reference_angle=True, 
-                 bounded_mu=4, penalty_mode="heuristic", **kwargs):
+                 bounded_mu=8, penalty_mode="heuristic", tighten_bounds=True, presolve_line_screen=True, **kwargs):
 
         self.formulation = "dc_ptdf" if formulation in ("dc", "dc_ptdf") else formulation
         if self.formulation not in self.FORMULATIONS:
@@ -45,6 +45,8 @@ class QuboFormulator:
         self.angle_precision = angle_precision
         self.encoding = encoding
         self.feasibility_tol_mw = feasibility_tol_mw
+        self.tighten_bounds = tighten_bounds
+        self.presolve_line_screen = presolve_line_screen
         
         # Penalties
         self.penalty_balance = penalty_balance
@@ -82,6 +84,7 @@ class QuboFormulator:
         self.cost_model_warnings = []
         self.angle_bound_info = {}
         self._line_slack_sign = {}
+        self._line_slack_sigma = {}
 
     # ==================================================================
     # Utility Helpers
@@ -490,6 +493,78 @@ class QuboFormulator:
         return total_qubits
 
     # ==================================================================
+    # Presolve (lattice-preserving bound tightening + line screening)
+    # ==================================================================
+
+    def _presolve_region(self, assets, band, line_extra, H):
+        """Polytope {P : |sum P - D| <= band, |flow_l| <= Fmax_l + line_extra} as (A_ub, b_ub, {line: (coef, const)})."""
+        pos, D, n = self._bus_pos, sum(self._load_mw.values()), len(assets)
+        A, b, lines = [np.ones(n), -np.ones(n)], [D + band, -(D - band)], {}
+        for ln in self._lines:
+            if ln['p_max'] <= 0.0:
+                continue
+            h = H[ln['idx']]
+            coef = np.array([h[pos[bus]] for _, _, bus in assets])
+            const = -sum(h[pos[bb]] * ld for bb, ld in self._load_mw.items())
+            lim = ln['p_max'] + line_extra
+            A += [coef, -coef]
+            b += [lim - const, lim + const]
+            lines[ln['idx']] = (coef, const)
+        return np.array(A), np.array(b), lines
+
+    def _tighten_dispatch_bounds(self, net):
+        """Fills _tight_bounds (per asset) and _line_flow_range (per line).
+        Bounds come from LPs over the region the DECODER accepts (tolerances included), are rounded OUTWARD onto the
+        original lattice lo0 + k*precision and never leave the original bounds, so no decoder-feasible point is removed
+        and the grid is not shifted. The variables are then encoded on the smaller span by _encode_variables."""
+        self._tight_bounds, self._line_flow_range = {}, {}
+        prec = self.mw_precision
+        tol = self.feasibility_tol_mw if self.feasibility_tol_mw is not None else prec
+        assets = [(et, int(i), int(getattr(net, et).at[i, 'bus'])) for et in self._DISPATCH_TYPES
+                  for i in self._active(net, et) if int(getattr(net, et).at[i, 'bus']) in self._active_buses]
+        orig = [self._asset_bounds(net, et, i) for et, i, _ in assets]
+        info = {"status": "ok", "tolerance_mw": tol, "assets": {}, "lines": {}}
+        self.presolve_info = info
+        if not assets:
+            info["status"] = "no dispatch assets"
+            return
+        n = len(assets)
+        H_dec = self._H_full if (self.decode_with_full_ptdf and hasattr(self, '_H_full')) else self._H
+        A, b, _ = self._presolve_region(assets, tol, tol, H_dec)
+        if linprog(np.zeros(n), A_ub=A, b_ub=b, bounds=orig, method="highs").status != 0:
+            info["status"] = "region infeasible: bounds not tightened"
+            return
+
+        for k, (et, idx, _) in enumerate(assets):
+            c = np.zeros(n); c[k] = 1.0
+            rlo = linprog(c, A_ub=A, b_ub=b, bounds=orig, method="highs")
+            rhi = linprog(-c, A_ub=A, b_ub=b, bounds=orig, method="highs")
+            lo0, hi0 = orig[k]
+            if rlo.status != 0 or rhi.status != 0:
+                continue
+            lo_lp, hi_lp = float(rlo.fun), float(-rhi.fun)
+            lo = max(lo0, lo0 + math.floor((lo_lp - lo0) / prec + 1e-9) * prec)
+            hi = lo0 + math.ceil((hi_lp - lo0) / prec - 1e-9) * prec
+            hi = hi0 if hi >= hi0 - 1e-9 else max(hi, lo)
+            if lo > lo0 + 1e-9 or hi < hi0 - 1e-9:
+                self._tight_bounds[(et, idx)] = (lo, hi)
+            info["assets"][self._variable_symbol(et, idx)] = {
+                "original": [lo0, hi0], "lp": [lo_lp, hi_lp], "final": [lo, hi],
+                "bits_before": len(self._get_weights(hi0 - lo0, prec)), "bits_after": len(self._get_weights(hi - lo, prec))}
+
+        if not self.presolve_line_screen:
+            return
+        # flow range per line over the tightened box and a balance band widened by one precision step
+        A2, b2, lines = self._presolve_region(assets, tol + prec, tol, self._H)
+        box = [self._tight_bounds.get((et, idx), orig[k]) for k, (et, idx, _) in enumerate(assets)]
+        for lid, (coef, const) in lines.items():
+            rmin = linprog(coef, A_ub=A2, b_ub=b2, bounds=box, method="highs")
+            rmax = linprog(-coef, A_ub=A2, b_ub=b2, bounds=box, method="highs")
+            if rmin.status == 0 and rmax.status == 0:
+                self._line_flow_range[lid] = (float(rmin.fun + const), float(-rmax.fun + const))
+                info["lines"][lid] = {"flow_range": list(self._line_flow_range[lid])}
+
+    # ==================================================================
     # Penalty Resolution
     # ==================================================================
 
@@ -593,6 +668,7 @@ class QuboFormulator:
                         terms[bit] = terms.get(bit, 0.0) + h[pos[bus]] * w
                         
                 ub = min(p_max + max_f, 2.0 * p_max)
+                self._line_slack_sigma[ln['idx']] = sigma
                 self._line_slack_sign[ln['idx']] = 1.0
                 self._register('slack_lines', ln['idx'], f"slack_line_{ln['idx']}", 0.0, ub, self.mw_precision)
                 slack = self.var_registry['slack_lines'][ln['idx']]
@@ -719,6 +795,9 @@ class QuboFormulator:
     def _formulate_qubo(self, net):
         self._line_slack_sign = {}
         self._prepare_network(net)
+        self.presolve_info = {}
+        if self.tighten_bounds:
+            self._tighten_dispatch_bounds(net)
         self._encode_variables(net)
         self._resolve_penalties(net)
 
@@ -757,6 +836,7 @@ class QuboFormulator:
                 "density_percent": round((bqm.num_interactions / max_int * 100) if max_int > 0 else 0.0, 2),
                 "offset": float(bqm.offset),
             },
+            "variables": self._variable_definitions(net),
             "hardware_limits": {
                 "max_coefficient_magnitude": round(float(max_mag), 4),
                 "min_coefficient_magnitude": round(float(min_mag), 4),
@@ -766,6 +846,7 @@ class QuboFormulator:
                 "balance": float(self.lambda_balance),
                 "line": self.lambda_line if isinstance(self.lambda_line, dict) else float(self.lambda_line)
             },
+            "presolve": self.presolve_info
         }
         
         ising = bqm.change_vartype(dimod.SPIN, inplace=False)
@@ -779,6 +860,46 @@ class QuboFormulator:
             })
 
         return bqm, complexity
+
+    def _variable_definitions(self, net):
+        """Verbose, JSON-safe description of every encoded variable: bounds, bit names, weights, the value formula,
+        cost coefficients (dispatch assets) and the unit. Goes into complexity['variables'] -> saved in the payload."""
+        out = {}
+        for group, regs in self.var_registry.items():
+            for key, reg in regs.items():
+                bits, w = reg['bits'], [float(x) for x in reg['weights']]
+                sums = {0.0}
+                if len(bits) <= 16:
+                    for x in w:
+                        sums |= {round(s + x, 6) for s in sums}
+                name = f"{group}_{key}"
+                d = {"group": group, "index": key,
+                     "bounds_mw_or_rad": [reg['min'], reg['max']],
+                     "reachable_span": [float(v) for v in self._reg_span(reg)],
+                     "precision": reg['precision'], "n_bits": len(bits),
+                     "bits": bits, "weights": w, "bit_to_weight": dict(zip(bits, w)),
+                     "n_distinct_values": len(sums) if len(bits) <= 16 else None,
+                     "expression": f"{name} = {reg['min']:g} + " + (" + ".join(f"{x:g}*{b}" for b, x in zip(bits, w)) or "0")}
+                if group in self._DISPATCH_TYPES:
+                    d["bus"] = int(getattr(net, group).at[key, 'bus'])
+                    d["unit"] = "MW"
+                    try:
+                        d["asset_bounds_in_net"] = list(self._asset_bounds(net, group, key))
+                    except Exception:
+                        pass
+                    c0, c1, c2 = self._cost_coeffs(group, key)
+                    d["cost_c0_c1_c2"] = [c0, c1, c2]
+                    d["cost_source"] = "net cost row" if self._costs[group].get(int(key)) else "FALLBACK (no cost row)"
+                elif group == 'bus':
+                    d["unit"] = "rad"
+                else:
+                    sigma = self._line_slack_sigma.get(key, 1.0)
+                    d["unit"] = "MW" if sigma == 1.0 else "MW / sigma (scaled line constraint)"
+                    d["sigma"] = sigma
+                    d["sign"] = self._line_slack_sign.get(key)
+                    d["line_p_max_mw"] = next((ln['p_max'] for ln in self._lines if ln['idx'] == key), None)
+                out[name] = d
+        return out
 
     def _decode_solution(self, sample, net):
         truncated = getattr(self, '_H', {})
