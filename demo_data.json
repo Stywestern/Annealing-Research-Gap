@@ -9074,9 +9074,9 @@
    ],
    "beta_schedule_type": "geometric",
    "timing": {
-    "preprocessing_ns": 343239,
-    "sampling_ns": 1615697,
-    "postprocessing_ns": 89182
+    "preprocessing_ns": 917675,
+    "sampling_ns": 3990896,
+    "postprocessing_ns": 324332
    }
   },
   "acceptance": [

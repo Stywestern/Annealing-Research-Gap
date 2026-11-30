@@ -73,7 +73,7 @@ class EmulatedQPUSolver(QuboFormulator):
                  reads_per_programming=100, chain_break_method="majority",
                  embedding_methods=("clique", "minorminer"), embedding_seeds=(0, 1, 2),
                  trotter_slices=32, seed=42, *,
-                 postprocess="both", relative_chain_multiplier=1.0, embedding_timeout=120.0,
+                 postprocess="both", relative_chain_multiplier=1.5, embedding_timeout=120.0,
                  embedding_select_key=("physical", "max_chain"),
                  sampler_kwargs=None, emulator_kwargs=None, sample_kwargs=None,
                  include_emulator_record=True, **kwargs):
