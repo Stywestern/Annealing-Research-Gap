@@ -10,7 +10,6 @@ Placement rule: when a coefficient uses fewer couplers (or qubits) than the pair
 least loaded ones, heaviest coefficients first. This keeps the load per qubit (|h| + sum |J|) even instead of
 stacking pieces on a few qubits.
 
-Run the checks at the bottom with `python r2_builder.py` from this folder, or `python -m range_embedding.r2_builder`.
 """
 from __future__ import annotations
 

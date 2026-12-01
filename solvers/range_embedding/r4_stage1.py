@@ -13,8 +13,6 @@
 Score of a state: the sorted list of ratios |J|/m and |h|/(rho*l), smaller lexicographically is better (leximin);
 ties are broken by fewer qubits. Its first entry is psi_star of the formulation.
 
-Not here yet: exact assignment (belongs with the exact model), annealing control, the per-qubit load cap.
-Run the checks at the bottom with `python r4_stage1.py` from this folder, or `python -m range_embedding.r4_stage1`.
 """
 from __future__ import annotations
 

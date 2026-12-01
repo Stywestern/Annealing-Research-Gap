@@ -9,8 +9,6 @@
   pool_table      one row of static metrics per candidate (baselines 1 and 2 of the evaluation plan)
   make_pool       all of the above in one call
 
-Seeds are starting points only: the search stages are free to leave them.
-Run the checks at the bottom with `python r3_seeds.py` from this folder, or `python -m range_embedding.r3_seeds`.
 """
 from __future__ import annotations
 

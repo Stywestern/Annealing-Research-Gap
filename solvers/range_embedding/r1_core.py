@@ -1,21 +1,18 @@
 """r1: core of the range_embedding package: data types and the range evaluator in one file.
 
-Types (formerly r0)
+Types
   Ratios         rho = field range / coupler range, kappa = chain range / coupler range
   LogicalProblem the Ising problem (h, J) in a fixed integer indexing
   Embedding      chains of hardware qubits, one per logical variable (plain dict at the boundary)
   Structure      numbers read off an embedding (chain lengths, coupler multiplicities)
 
-Evaluator (formerly r1), pure functions, no search
+Evaluator, pure functions, no search
   psi_star, leximin_key       best achievable largest coefficient, and the finer sorted-ratio comparison
   demands, meets_level        what a level M asks of an embedding
   level_ladder                the levels where some demand changes (the aggressiveness knob)
   min_chain_length_bound      cheap necessary condition on chain lengths
   piece_sizes, dynamic_range  sizes of the programmed pieces and D, even split vs level procedure
   even_split_qubit_loads      per-qubit load when every coefficient is split evenly
-
-Depends only on numpy and networkx. The emulator's Hardware object is read by attribute name, never imported.
-Run this file directly to execute the checks at the bottom.
 """
 from __future__ import annotations
 
@@ -235,7 +232,7 @@ class Embedding:
         )
 
 
-_EPS = 1e-12
+_EPS = 1e-6
 
 
 def _ceil(x: np.ndarray) -> np.ndarray:
