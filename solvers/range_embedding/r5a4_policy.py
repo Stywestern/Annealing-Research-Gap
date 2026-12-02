@@ -228,7 +228,7 @@ class AnnealEnv:
                 if better(prop.key, prop.n_qubits, self.best_key, self.best_q):
                     self.best_chains, self.best_key, self.best_q = list(st.chains), prop.key, prop.n_qubits
                     e_best = self._energy(self.best_key, self.best_q)
-                    reward = self.reward_scale * (math.log(self.e_best) - math.log(e_best))
+                    reward = max(0.0, self.reward_scale * (math.log(self.e_best) - math.log(e_best)))      # leximin 'better' can raise the soft energy a hair: no negative reward for a new best
                     self.e_best = e_best
         return reward, self.t >= self.steps
 
@@ -488,8 +488,8 @@ def _run_checks():
     lg = pol(ft, mk)
     check("logits have one entry per (spin, kind) row", lg.shape == (10,))
     pr = torch.softmax(lg, dim=-1)
-    check("impossible moves get probability 0", float(pr[~mk].sum()) < 1e-12)
-    check("initially close to uniform over the possible moves", float(pr[mk].max() / pr[mk].min()) < 1.5, f"{float(pr[mk].max() / pr[mk].min()):.3f}")
+    check("impossible moves get probability 0", float(pr[~mk].sum().detach()) < 1e-12)
+    check("initially close to uniform over the possible moves", float((pr[mk].max() / pr[mk].min()).detach()) < 1.5, f"{float((pr[mk].max() / pr[mk].min()).detach()):.3f}")
     perm = torch.randperm(10)
     check("the score of a row does not depend on its position or its neighbours", torch.allclose(pol(ft[perm], mk[perm]), lg[perm], atol=1e-6))
     pol.zero_grad()
@@ -512,7 +512,7 @@ def _run_checks():
         opt.step()
     p2 = float(torch.softmax(theta, 0)[2])
     check("the policy learns to prefer the paying arm", p2 > 0.9, f"p(arm 2) = {p2:.3f}")
-    check("discounted returns: [1, 0, 2] with gamma 0.5 -> [2, 1, 2]", np.allclose(discounted(np.array([1.0, 0.0, 2.0]), 0.5), [2.0, 1.0, 2.0]))
+    check("discounted returns: [1, 0, 2] with gamma 0.5 -> [1.5, 1, 2]", np.allclose(discounted(np.array([1.0, 0.0, 2.0]), 0.5), [1.5, 1.0, 2.0]))
 
     # ---------------------------------------------------------------------------------- training and testing
     profile = "quick" if "quick" in sys.argv else "full"
