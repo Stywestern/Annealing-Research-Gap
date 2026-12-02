@@ -35,7 +35,7 @@ from __future__ import annotations
 import heapq
 import itertools
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import networkx as nx
 import numpy as np
@@ -320,6 +320,44 @@ class EmbeddingEnv:
         self.steps += 1
         return self.status()
 
+    def try_reroute(self, i: int, params: CostParams) -> bool:
+        """Polish move: re-route spin i and keep the new chain only if everything stays valid and fewer qubits are used."""
+        old, before = set(self.model.chains[i]), self.model.n_used()
+        self.router.route(i, self.model, self.d, int(self.t[i]), self.alpha(i, params), params, self.rng)
+        self.steps += 1
+        if self.model.n_used() < before and self.local_ok(i):
+            return True
+        self.model.set_chain(i, old)                 # undo
+        return False
+
+    def local_ok(self, i: int) -> bool:
+        """Is spin i's new chain valid, given that everything else was valid before? Only spin i and its own couplings can
+        have changed, so this is much cheaper than checking the whole embedding."""
+        c = self.model.chains[i]
+        if not c or len(c) < self.t[i]:
+            return False
+        if any(self.model.occ[q] > 1 for q in c):
+            return False
+        if not nx.is_connected(self.graph.subgraph(c)):
+            return False
+        return all(self._have(k) >= self.d[k] for _, k in self.nbrs[i])
+
+    def polish(self, beta: float = 50.0, max_rounds: int = 8) -> int:
+        """Once a solution exists, keep re-routing spins (longest chains first) at a high overlap price, which forbids overlap,
+        until a whole round saves nothing. Returns the number of qubits saved. A first solution found by negotiation is
+        valid but wasteful; this is what turns it into a compact one."""
+        start = self.model.n_used()
+        params = CostParams(beta=beta, gamma=self.params.gamma, noise=0.0)
+        for _ in range(max_rounds):
+            saved = False
+            for i in sorted(range(self.problem.n), key=lambda i: -len(self.model.chains[i])):
+                if self.time_left() <= 0:
+                    return start - self.model.n_used()
+                saved |= self.try_reroute(i, params)
+            if not saved:
+                break
+        return start - self.model.n_used()
+
     def time_left(self) -> float:
         return float("inf") if self.deadline is None else self.deadline - time.perf_counter()
 
@@ -382,6 +420,10 @@ class Engine:
     def solve(self, env: EmbeddingEnv, max_steps: int = 2000) -> bool:
         raise NotImplementedError
 
+    def variant(self, k: int) -> "Engine":
+        """The k-th restart setting (k = 0 is the engine as it is). Engines override this to randomise ordering and prices."""
+        return self
+
 
 @dataclass
 class RoundRobinEngine(Engine):
@@ -389,20 +431,33 @@ class RoundRobinEngine(Engine):
     beta0: float = 1.0
     growth: float = 1.4
     max_rounds: int = 60
+    shuffle: bool = False       # visit the spins in a random order each round (breaks the index-order bias)
+    noise: float = 0.0          # random jitter on qubit prices (breaks ties differently on every restart)
     name: str = "round-robin"
 
+    def variant(self, k: int) -> "RoundRobinEngine":
+        if k == 0:
+            return self
+        return replace(self, shuffle=True, noise=0.3, beta0=(0.5, 1.0, 2.0)[k % 3], growth=(1.4, 1.2, 1.7)[(k // 3) % 3])
+
     def solve(self, env: EmbeddingEnv, max_steps: int = 2000) -> bool:
-        env.params.beta = self.beta0
+        env.params.beta, env.params.noise = self.beta0, self.noise
         for _ in range(self.max_rounds):
             if env.time_left() <= 0 or env.steps >= max_steps:
                 return False
             todo = env.spins_in_trouble()
             if not todo:
+                if not env.is_solved():
+                    return False
+                env.polish()
                 return env.is_solved()
+            if self.shuffle:
+                env.rng.shuffle(todo)
             for i in todo:
                 env.step(i)
             if env.is_solved():
-                return True
+                env.polish()
+                return env.is_solved()
             env.params.beta *= self.growth
         return False
 
@@ -415,12 +470,46 @@ class AnytimeResult:
     seconds: float = 0.0
     steps: int = 0
     reason: str = ""
+    tries: list = field(default_factory=list)       # one dict per try: level, k, warm/cold, solved, qubits, fits the budget
+
+
+def solve_level(env: EmbeddingEnv, obj: Objective, engine: Engine, level: float, init, max_tries: int,
+                deadline: float, seed: int, max_steps: int, log: list | None = None):
+    """Try to solve one level, several times, and return (best candidate or None, number of tries).
+    init is a list of chains to warm-start from, or None. Try 0 is warm and deterministic; odd tries are warm with a
+    randomised engine variant; even tries from 2 on are COLD: they start from nothing, with this level's demands known
+    from the first step, which is the real 'construct with the coefficients in mind' route. Stops at the first try that
+    fits the budget; otherwise keeps the one with the fewest qubits."""
+    outer = env.deadline
+    env.deadline = deadline if outer is None else min(deadline, outer)
+    best, tries = None, 0
+    for k in range(max_tries):
+        if env.time_left() <= 0:
+            break
+        tries += 1
+        warm = init is not None and (k == 0 or k % 2 == 1)
+        env.rng = np.random.default_rng(seed + 1000 * k)
+        env.reset(level, init if warm else None)
+        solved = engine.variant(k).solve(env, max_steps)
+        cand = env.candidate() if solved else None
+        if log is not None:
+            log.append({"level": level, "k": k, "warm": warm, "solved": solved, "n_qubits": cand.n_qubits if cand else None,
+                        "fits": bool(cand and obj.within_budget(cand.structure))})
+        if solved:
+            if best is None or cand.n_qubits < best.n_qubits:
+                best = cand
+            if obj.within_budget(best.structure):
+                break
+    env.deadline = outer
+    return best, tries
 
 
 def anytime(problem: LogicalProblem, graph: nx.Graph, ratios: Ratios, engine: Engine, q_budget: int | None = None,
-            time_limit: float = 60.0, seed: int = 0, max_steps: int = 2000) -> AnytimeResult:
-    """Find a plain embedding, then walk down the level ladder, keeping the chains and re-routing only what the lower
-    level demands. Stops at the first level that cannot be solved within the budget and time, and returns the last good one."""
+            time_limit: float = 60.0, seed: int = 0, max_steps: int = 2000, max_restarts: int = 40,
+            tries_per_level: int = 6) -> AnytimeResult:
+    """1) find a plain embedding (restarts, up to half of the time); 2) bisect over the level ladder for the deepest level
+    that fits the budget, trying warm and cold starts at every probed level. Every level that fits is recorded, so the
+    best result so far is always available."""
     t0 = time.perf_counter()
     obj = Objective(problem, ratios, q_budget)
     env = EmbeddingEnv(problem, graph, ratios, obj, seed)
@@ -432,34 +521,43 @@ def anytime(problem: LogicalProblem, graph: nx.Graph, ratios: Ratios, engine: En
         result.seconds, result.steps, result.reason = time.perf_counter() - t0, env.steps, reason
         return result
 
-    # first embedding: the top level asks for nothing to be divided, so this is a plain embedding problem
-    env.reset(top_level(problem, ratios.rho))
-    if not engine.solve(env, max_steps):
-        return finish("no plain embedding found")
-    best = env.candidate()
-    if not obj.within_budget(best.structure):
-        return finish(f"first embedding needs {best.n_qubits} qubits, budget is {q_budget}")
-    result.trace.append({"t": time.perf_counter() - t0, "level": env.level, "psi_star": obj.psi(best.structure),
-                         "n_qubits": best.n_qubits, "steps": env.steps})
-    result.best = best
+    def record(cand, level):
+        result.best = cand
+        result.trace.append({"t": time.perf_counter() - t0, "level": level, "psi_star": obj.psi(cand.structure),
+                             "n_qubits": cand.n_qubits, "steps": env.steps})
 
-    while True:
-        psi = obj.psi(best.structure)
-        lower = ladder[ladder < psi * (1 - 1e-9)]
-        if len(lower) == 0:
-            return finish("reached the floor of the ladder")
+    # ---- 1. first embedding: the top level asks for nothing to be divided, so this is a plain embedding problem
+    top = top_level(problem, ratios.rho)
+    best, tried = solve_level(env, obj, engine, top, None, max_restarts, t0 + 0.5 * time_limit, seed, max_steps, result.tries)
+    if best is None:
+        return finish(f"no plain embedding found in {tried} tries")
+    if not obj.within_budget(best.structure):
+        return finish(f"first embedding needs {best.n_qubits} qubits after {tried} tries, budget is {q_budget}")
+    record(best, top)
+
+    # ---- 2. bisection over the levels below the first embedding's psi (lower[0] is the highest of them)
+    psi = obj.psi(best.structure)
+    lower = ladder[ladder < psi * (1 - 1e-9)]
+    lo, hi, probes, failed = 0, len(lower) - 1, 0, []
+    while lo <= hi:
         if env.time_left() <= 0:
             return finish("time limit")
-
-        env.reset(float(lower[0]), init_chains=[set(c) for c in best.structure.chains])
-        if not engine.solve(env, max_steps):
-            return finish(f"level {lower[0]:.4g} not solved")
-        cand = env.candidate()
-        if not obj.within_budget(cand.structure):
-            return finish(f"level {lower[0]:.4g} needs {cand.n_qubits} qubits, budget is {q_budget}")
-        best, result.best = cand, cand
-        result.trace.append({"t": time.perf_counter() - t0, "level": env.level, "psi_star": obj.psi(cand.structure),
-                             "n_qubits": cand.n_qubits, "steps": env.steps})
+        mid = (lo + hi) // 2
+        probes += 1
+        cand, _ = solve_level(env, obj, engine, float(lower[mid]), [set(c) for c in best.structure.chains],
+                              tries_per_level, time.perf_counter() + 0.25 * env.time_left(), seed + 7919 * probes, max_steps, result.tries)
+        if cand is not None and obj.within_budget(cand.structure):
+            best = cand
+            record(best, float(lower[mid]))
+            lo = mid + 1
+            while lo < len(lower) and lower[lo] >= obj.psi(best.structure) * (1 - 1e-9):
+                lo += 1                       # the result may already be below several levels: skip those
+        else:
+            failed.append(float(lower[mid]))
+            hi = mid - 1
+    if failed:
+        return finish(f"{len(failed)} deeper level(s) did not fit; the shallowest failure was level {max(failed):.4g}")
+    return finish("reached the floor of the ladder")
 
 
 # ====================================================================================== independent check
@@ -530,7 +628,8 @@ def _run_checks():
     check("psi_star = 3", np.isclose(obj.psi(start.structure), 3.0))
     rec = obj.record(start.structure)
     check("level procedure: D_norm = 12, even split: D_norm = 24", np.isclose(rec["D_norm_capped"], 12.0) and np.isclose(rec["D_norm_even"], 24.0), str(rec))
-    check("nothing is cut below the smallest coefficient (c_min = 1)", not rec["cut_small_capped"] and not rec["cut_small_even"])
+    # b has two qubits, so an even split halves h_b = 1 into 0.5 (cut); the level procedure leaves it whole
+    check("level procedure cuts nothing below c_min = 1, the even split does", not rec["cut_small_capped"] and rec["cut_small_even"])
 
     # K4 between the chains gives 4 couplers: the even split cuts J = 1 into pieces of 0.25, the level procedure does not
     k4 = nx.Graph([(0, 1), (2, 3), (0, 2), (1, 3), (0, 3), (1, 2)])
