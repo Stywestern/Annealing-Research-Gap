@@ -1,0 +1,58 @@
+{
+ "profile": "quick",
+ "cases": [
+  "case5"
+ ],
+ "formulations": [
+  "dc_ptdf"
+ ],
+ "encodings": [
+  "radix"
+ ],
+ "mw_precisions": [
+  10.0
+ ],
+ "samplers": [
+  "sa"
+ ],
+ "dac_bits": [
+  5
+ ],
+ "f_values": [
+  1.0
+ ],
+ "seeds": 2,
+ "num_reads": 200,
+ "num_sweeps": 1000,
+ "reads_per_programming": 100,
+ "methods": [
+  "pipeline"
+ ],
+ "slacks": [
+  3
+ ],
+ "embed_time": 15.0,
+ "embed_seeds": 1,
+ "embed_workers": 1,
+ "n_pool": 6,
+ "clique_variants": 1,
+ "region": 800,
+ "std_methods": [
+  "clique",
+  "minorminer"
+ ],
+ "std_seeds": [
+  0,
+  1,
+  2
+ ],
+ "std_timeout": 60.0,
+ "relative_chain_multiplier": 1.0,
+ "ice_sigma_h": 0.01,
+ "ice_sigma_j": 0.01,
+ "sa_reads": 200,
+ "sa_sweeps": 5000,
+ "max_logical": 400,
+ "zephyr_m": 12,
+ "zephyr_t": 4
+}

@@ -28,7 +28,6 @@ WHAT IS IN THIS FILE (the engines live in other files and only decide WHICH spin
   rounding_distortion   independent check on small problems: how much does rounding the programmed pieces to a DAC grid
                    distort the energies of all 2^n states (used only in the execution block, never by the search)
 
-Run the checks at the bottom with `python r5a1_base.py` from this folder.
 """
 from __future__ import annotations
 
