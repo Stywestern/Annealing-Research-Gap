@@ -1,69 +1,216 @@
-=== demonstration report: 1 instances, 8 emulator runs ===
+=== demonstration report: 1 instances, 33 emulator runs ===
 
-1. The QUBO instances (SA = plain simulated annealing on the logical QUBO)
-                    key  n_logical  n_interactions  density_percent  ising_dynamic_range  ising_at_risk_percent  ref_cost  sa_best_cost  sa_gap_pct  sa_feasible_pct
-case5|dc_ptdf|radix|p10         31             435            93.55                 4707                  72.53 1.748e+04     1.727e+04      -1.201              100
+1. The QUBO instances (SA = plain simulated annealing on the logical QUBO: the reference for 'good' and for the energy excess; sa_infeasible_lower = an infeasible state has lower energy than the best feasible one)
+                    key  n_logical  n_interactions  density_percent  ising_dynamic_range  ising_at_risk_percent  ref_cost  sa_best_cost  sa_gap_pct  sa_feasible_pct  sa_good_pct  sa_within5_pct  sa_infeasible_lower
+case5|dc_ptdf|radix|p10         31             435            93.55                 4707                  72.53 1.748e+04     1.727e+04      -1.201              100           15              29                False
 
 2. Embeddings: size, largest programmed coefficient psi* (smaller is better), dynamic range
                instance        kind  n_qubits  mean_chain  max_chain  psi_star  gain_vs_standard  D_norm_even  D_norm_capped  cut_small_capped  seconds
-case5|dc_ptdf|radix|p10    standard        95       3.065          4 1.288e+05                 1         2586           2586             False    6.523
-case5|dc_ptdf|radix|p10 pipeline_s3        98       3.161          5  3.68e+04               3.5        738.8          738.8             False    28.56
+case5|dc_ptdf|radix|p10    standard        95       3.065          4 1.288e+05                 1         2586           2586             False    3.979
+case5|dc_ptdf|radix|p10 pipeline_s3        98       3.161          5 6.033e+04             2.135         3634           1211             False     24.4
 
-3. Emulator results, mean over seeds (scale = problem-to-device factor, Jzero = % of couplings rounded to zero, brk = chain break fraction, feas/hit in % of reads, gap = % over the classical DC-OPF cost)
-               instance sampler  dac_bits                  arm     scale  Jzero     brk  raw_feas  both_feas  raw_hit  both_hit  raw_gap  both_gap  runs
-case5|dc_ptdf|radix|p10      sa         5             standard 7.764e-06  75.08 0.02411     15.25         97        0         0    2.175      1.03     2
-case5|dc_ptdf|radix|p10      sa         5          std_even@f1 7.764e-06  75.08 0.01548        13      97.25        0         0    1.888     1.431     2
-case5|dc_ptdf|radix|p10      sa         5         std_level@f1 7.764e-06  66.21 0.07306       8.5       91.5        0         0    2.117   -0.1424     2
-case5|dc_ptdf|radix|p10      sa         5 pipeline_s3_level@f1 2.717e-05  31.36  0.2621         0        100        0         0      NaN     24.83     2
+3a. RAW reads (after chain resolution, before any descent), mean over seeds. scale = problem-to-device factor, Jzero = % of couplings rounded to zero, brk = chain break fraction. In % of reads: feas = feasible, goodN = feasible and within N % of the SA reference cost, lying = energy below the best feasible reference but infeasible. exc_* = energy above the reference energy in % of |reference| (10th / median / 90th percentile of the reads, and the best read); gap_sa = cost of the best feasible read, % over the SA reference
+               instance sampler  dac_bits                    arm     scale  Jzero       brk   feas   good2  good10  good20  lying  exc_p10  exc_med  exc_p90  exc_min  gap_sa  runs
+case5|dc_ptdf|radix|p10      sa         5               standard 7.764e-06  75.08   0.02424  13.53     0.2   1.933   6.933      0    50.46    329.2     1254    3.345   1.216     3
+case5|dc_ptdf|radix|p10      sa         5            std_even@f1 7.764e-06  75.08   0.01501     12 0.06667     0.8   3.933      0    52.69    276.4     1197    8.606   3.185     3
+case5|dc_ptdf|radix|p10      sa         5           std_level@f1 7.764e-06  66.21    0.0723  7.067  0.1333     2.2     4.6      0    92.35    474.5     1234    11.47  0.7914     3
+case5|dc_ptdf|radix|p10      sa         5            std_even@f2 7.764e-06  75.08 0.0003226   12.8  0.5333       2   4.533      0    49.74    271.2    902.2    8.538  0.2123     3
+case5|dc_ptdf|radix|p10      sa         5           std_level@f2 7.764e-06  66.21  0.005419   10.4  0.2667     1.4   4.867      0    60.69    288.7    932.3    11.49 0.07721     3
+case5|dc_ptdf|radix|p10      sa         5   pipeline_s3_level@f1 1.658e-05  44.92    0.2391 0.2667  0.2667  0.2667  0.2667      0     2411     2963     3828    264.2  -1.042     3
+case5|dc_ptdf|radix|p10      sa         5   pipeline_s3_level@f2 1.658e-05  44.92   0.08991  5.133     2.4   4.933       5      0      190    742.8     1461    10.55  -1.544     3
+case5|dc_ptdf|radix|p10      sa         5   std_level_bound@a0.5 7.764e-06  66.21  0.005118  13.53     0.2     1.2   4.667      0    48.05    206.9    639.9    9.511   1.892     3
+case5|dc_ptdf|radix|p10      sa         5     std_level_bound@a1 7.764e-06  66.21  0.005505  11.33  0.1333     1.4   3.867      0    59.17    247.5      792    8.976   1.641     3
+case5|dc_ptdf|radix|p10      sa         5 pipeline_s3_bound@a0.5 1.658e-05  44.92    0.1471  17.53     0.8   5.333   17.27      0      358      627     1157    12.01 -0.0193     3
+case5|dc_ptdf|radix|p10      sa         5   pipeline_s3_bound@a1 1.658e-05  44.92    0.1277     17  0.9333   5.867   16.67      0    234.8    590.4     1163    13.76  0.1158     3
 
-4. Paired comparison against the 'standard' arm (cells = instance x sampler x DAC bits; change = arm minus standard)
+3b. RAW reads, by chain state: intact = % of reads with no broken chain, feasible rate within the intact / the broken reads, unique = distinct states, unique_good = distinct good states (many unique states can just mean a wandering sampler), better = % of reads feasible AND below the reference energy
+               instance sampler  dac_bits                    arm  intact  feas_intact  feas_broken  good10_intact  unique  unique_good  better
+case5|dc_ptdf|radix|p10      sa         5               standard   37.73        18.63        10.51          1.933     497            1       0
+case5|dc_ptdf|radix|p10      sa         5            std_even@f1   55.27        13.69        9.911            0.8     500       0.3333       0
+case5|dc_ptdf|radix|p10      sa         5           std_level@f1  0.1333            0        7.076            2.2     500       0.6667       0
+case5|dc_ptdf|radix|p10      sa         5            std_even@f2      99        12.86        5.556              2     500        2.667       0
+case5|dc_ptdf|radix|p10      sa         5           std_level@f2    83.2        11.47        5.278            1.4     500        1.333       0
+case5|dc_ptdf|radix|p10      sa         5   pipeline_s3_level@f1       0          NaN       0.2667         0.2667     266        1.333       0
+case5|dc_ptdf|radix|p10      sa         5   pipeline_s3_level@f2       0          NaN        5.133          4.933     500           12       0
+case5|dc_ptdf|radix|p10      sa         5   std_level_bound@a0.5   84.13        15.76        1.632            1.2     500            1       0
+case5|dc_ptdf|radix|p10      sa         5     std_level_bound@a1   82.93        13.35        1.551            1.4     500       0.6667       0
+case5|dc_ptdf|radix|p10      sa         5 pipeline_s3_bound@a0.5       0          NaN        17.53          5.333   407.7            4       0
+case5|dc_ptdf|radix|p10      sa         5   pipeline_s3_bound@a1 0.06667            0        17.01          5.867   455.7        4.333       0
 
-   hit rate, raw samples (higher is better)
-                 arm  cells  better  equal  worse  median_change  mean_change
-pipeline_s3_level@f1      1       0      1      0              0            0
-         std_even@f1      1       0      1      0              0            0
-        std_level@f1      1       0      1      0              0            0
+3c. After the descents (secondary): flips = mean flips the descent did, feasible rates of the physical / logical / both stages, good10 and the best feasible cost gap after both
+               instance sampler  dac_bits                    arm  phys_flips  log_flips  both_flips  both_feas  both_good10  both_gap_sa  phys_feas  logical_feas
+case5|dc_ptdf|radix|p10      sa         5               standard         186       1639        1640       96.8        12.33      0.09651      13.53          96.8
+case5|dc_ptdf|radix|p10      sa         5            std_even@f1       26.67       1655        1655       97.6        12.53      -0.5404      12.07          97.6
+case5|dc_ptdf|radix|p10      sa         5           std_level@f1       219.7       1784        1785       92.6         18.2      -0.5983      7.133         92.73
+case5|dc_ptdf|radix|p10      sa         5            std_even@f2       1.667       1619        1619      95.53        12.47      -0.6369       12.8         95.53
+case5|dc_ptdf|radix|p10      sa         5           std_level@f2       9.667       1703        1703      92.93        12.07        -0.83      10.47         92.93
+case5|dc_ptdf|radix|p10      sa         5   pipeline_s3_level@f1         214       1906        1949       98.8        4.067       -1.197     0.2667         98.87
+case5|dc_ptdf|radix|p10      sa         5   pipeline_s3_level@f2       13.67       2103        2103       87.4        64.93       -1.853        5.2         87.33
+case5|dc_ptdf|radix|p10      sa         5   std_level_bound@a0.5           2       1632        1632       92.8        10.73       0.3667      13.53          92.8
+case5|dc_ptdf|radix|p10      sa         5     std_level_bound@a1           1       1687        1687      92.13        10.47      -0.6369      11.33         92.13
+case5|dc_ptdf|radix|p10      sa         5 pipeline_s3_bound@a0.5       214.7       1777        1776       89.4        31.27      -0.4632      17.53         89.33
+case5|dc_ptdf|radix|p10      sa         5   pipeline_s3_bound@a1       155.3       1745        1745      90.33        36.53      -0.3088      17.07         90.33
 
-   hit rate after both descents (higher is better)
-                 arm  cells  better  equal  worse  median_change  mean_change
-pipeline_s3_level@f1      1       0      1      0              0            0
-         std_even@f1      1       0      1      0              0            0
-        std_level@f1      1       0      1      0              0            0
+4. Paired comparison against the 'standard' arm (cells = instance x sampler x DAC bits; change = arm minus standard); RAW reads first
 
-   feasible reads, raw (higher is better)
-                 arm  cells  better  equal  worse  median_change  mean_change
-pipeline_s3_level@f1      1       0      0      1         -15.25       -15.25
-         std_even@f1      1       0      0      1          -2.25        -2.25
-        std_level@f1      1       0      0      1          -6.75        -6.75
+   RAW feasible reads (higher is better)
+                   arm  cells  better  equal  worse  median_change  mean_change
+pipeline_s3_bound@a0.5      1       1      0      0              4            4
+  pipeline_s3_bound@a1      1       1      0      0          3.467        3.467
+  pipeline_s3_level@f1      1       0      0      1         -13.27       -13.27
+  pipeline_s3_level@f2      1       0      0      1           -8.4         -8.4
+           std_even@f1      1       0      0      1         -1.533       -1.533
+           std_even@f2      1       0      0      1        -0.7333      -0.7333
+          std_level@f1      1       0      0      1         -6.467       -6.467
+          std_level@f2      1       0      0      1         -3.133       -3.133
+  std_level_bound@a0.5      1       0      1      0              0            0
+    std_level_bound@a1      1       0      0      1           -2.2         -2.2
 
-   cost gap of the best feasible read, after descents (lower is better)
-                 arm  cells  better  equal  worse  median_change  mean_change
-pipeline_s3_level@f1      1       0      0      1           23.8         23.8
-         std_even@f1      1       0      0      1         0.4005       0.4005
-        std_level@f1      1       1      0      0         -1.173       -1.173
+   RAW good reads, 10 % cost tolerance (higher is better)
+                   arm  cells  better  equal  worse  median_change  mean_change
+pipeline_s3_bound@a0.5      1       1      0      0            3.4          3.4
+  pipeline_s3_bound@a1      1       1      0      0          3.933        3.933
+  pipeline_s3_level@f1      1       0      0      1         -1.667       -1.667
+  pipeline_s3_level@f2      1       1      0      0              3            3
+           std_even@f1      1       0      0      1         -1.133       -1.133
+           std_even@f2      1       1      0      0        0.06667      0.06667
+          std_level@f1      1       1      0      0         0.2667       0.2667
+          std_level@f2      1       0      0      1        -0.5333      -0.5333
+  std_level_bound@a0.5      1       0      0      1        -0.7333      -0.7333
+    std_level_bound@a1      1       0      0      1        -0.5333      -0.5333
 
-   scale factor (higher means the programmed range is used better)
-                 arm  cells  better  equal  worse  median_change  mean_change
-pipeline_s3_level@f1      1       1      0      0      1.941e-05    1.941e-05
-         std_even@f1      1       0      1      0              0            0
-        std_level@f1      1       0      1      0              0            0
+   RAW good reads, 2 % cost tolerance (higher is better)
+                   arm  cells  better  equal  worse  median_change  mean_change
+pipeline_s3_bound@a0.5      1       1      0      0            0.6          0.6
+  pipeline_s3_bound@a1      1       1      0      0         0.7333       0.7333
+  pipeline_s3_level@f1      1       1      0      0        0.06667      0.06667
+  pipeline_s3_level@f2      1       1      0      0            2.2          2.2
+           std_even@f1      1       0      0      1        -0.1333      -0.1333
+           std_even@f2      1       1      0      0         0.3333       0.3333
+          std_level@f1      1       0      0      1       -0.06667     -0.06667
+          std_level@f2      1       1      0      0        0.06667      0.06667
+  std_level_bound@a0.5      1       0      1      0              0            0
+    std_level_bound@a1      1       0      0      1       -0.06667     -0.06667
+
+   RAW lying reads: infeasible with energy below the reference (lower is better)
+                   arm  cells  better  equal  worse  median_change  mean_change
+pipeline_s3_bound@a0.5      1       0      1      0              0            0
+  pipeline_s3_bound@a1      1       0      1      0              0            0
+  pipeline_s3_level@f1      1       0      1      0              0            0
+  pipeline_s3_level@f2      1       0      1      0              0            0
+           std_even@f1      1       0      1      0              0            0
+           std_even@f2      1       0      1      0              0            0
+          std_level@f1      1       0      1      0              0            0
+          std_level@f2      1       0      1      0              0            0
+  std_level_bound@a0.5      1       0      1      0              0            0
+    std_level_bound@a1      1       0      1      0              0            0
+
+   RAW median energy excess (lower is better)
+                   arm  cells  better  equal  worse  median_change  mean_change
+pipeline_s3_bound@a0.5      1       0      0      1          297.8        297.8
+  pipeline_s3_bound@a1      1       0      0      1          261.2        261.2
+  pipeline_s3_level@f1      1       0      0      1           2634         2634
+  pipeline_s3_level@f2      1       0      0      1          413.6        413.6
+           std_even@f1      1       1      0      0          -52.8        -52.8
+           std_even@f2      1       1      0      0         -58.05       -58.05
+          std_level@f1      1       0      0      1          145.3        145.3
+          std_level@f2      1       1      0      0         -40.51       -40.51
+  std_level_bound@a0.5      1       1      0      0         -122.3       -122.3
+    std_level_bound@a1      1       1      0      0         -81.75       -81.75
+
+   RAW best-read energy excess (lower is better)
+                   arm  cells  better  equal  worse  median_change  mean_change
+pipeline_s3_bound@a0.5      1       0      0      1          8.669        8.669
+  pipeline_s3_bound@a1      1       0      0      1          10.41        10.41
+  pipeline_s3_level@f1      1       0      0      1          260.9        260.9
+  pipeline_s3_level@f2      1       0      0      1          7.206        7.206
+           std_even@f1      1       0      0      1          5.261        5.261
+           std_even@f2      1       0      0      1          5.194        5.194
+          std_level@f1      1       0      0      1          8.121        8.121
+          std_level@f2      1       0      0      1           8.15         8.15
+  std_level_bound@a0.5      1       0      0      1          6.167        6.167
+    std_level_bound@a1      1       0      0      1          5.631        5.631
+
+   RAW cost gap to the SA reference of the best feasible read (lower is better)
+                   arm  cells  better  equal  worse  median_change  mean_change
+pipeline_s3_bound@a0.5      1       1      0      0         -1.235       -1.235
+  pipeline_s3_bound@a1      1       1      0      0           -1.1         -1.1
+  pipeline_s3_level@f1      1       1      0      0         -2.258       -2.258
+  pipeline_s3_level@f2      1       1      0      0          -2.76        -2.76
+           std_even@f1      1       0      0      1          1.969        1.969
+           std_even@f2      1       1      0      0         -1.004       -1.004
+          std_level@f1      1       1      0      0        -0.4246      -0.4246
+          std_level@f2      1       1      0      0         -1.139       -1.139
+  std_level_bound@a0.5      1       0      0      1         0.6755       0.6755
+    std_level_bound@a1      1       0      0      1         0.4246       0.4246
 
    chain break fraction (lower is better)
-                 arm  cells  better  equal  worse  median_change  mean_change
-pipeline_s3_level@f1      1       0      0      1          0.238        0.238
-         std_even@f1      1       1      0      0      -0.008629    -0.008629
-        std_level@f1      1       0      0      1        0.04895      0.04895
+                   arm  cells  better  equal  worse  median_change  mean_change
+pipeline_s3_bound@a0.5      1       0      0      1         0.1228       0.1228
+  pipeline_s3_bound@a1      1       0      0      1         0.1035       0.1035
+  pipeline_s3_level@f1      1       0      0      1         0.2148       0.2148
+  pipeline_s3_level@f2      1       0      0      1        0.06568      0.06568
+           std_even@f1      1       1      0      0      -0.009226    -0.009226
+           std_even@f2      1       1      0      0       -0.02391     -0.02391
+          std_level@f1      1       0      0      1        0.04806      0.04806
+          std_level@f2      1       1      0      0       -0.01882     -0.01882
+  std_level_bound@a0.5      1       1      0      0       -0.01912     -0.01912
+    std_level_bound@a1      1       1      0      0       -0.01873     -0.01873
+
+   scale factor (higher means the programmed range is used better)
+                   arm  cells  better  equal  worse  median_change  mean_change
+pipeline_s3_bound@a0.5      1       1      0      0      8.812e-06    8.812e-06
+  pipeline_s3_bound@a1      1       1      0      0      8.812e-06    8.812e-06
+  pipeline_s3_level@f1      1       1      0      0      8.812e-06    8.812e-06
+  pipeline_s3_level@f2      1       1      0      0      8.812e-06    8.812e-06
+           std_even@f1      1       0      1      0              0            0
+           std_even@f2      1       0      1      0              0            0
+          std_level@f1      1       0      1      0              0            0
+          std_level@f2      1       0      1      0              0            0
+  std_level_bound@a0.5      1       0      1      0              0            0
+    std_level_bound@a1      1       0      1      0              0            0
+
+   after both descents: good reads, 10 % tolerance (higher is better)
+                   arm  cells  better  equal  worse  median_change  mean_change
+pipeline_s3_bound@a0.5      1       1      0      0          18.93        18.93
+  pipeline_s3_bound@a1      1       1      0      0           24.2         24.2
+  pipeline_s3_level@f1      1       0      0      1         -8.267       -8.267
+  pipeline_s3_level@f2      1       1      0      0           52.6         52.6
+           std_even@f1      1       1      0      0            0.2          0.2
+           std_even@f2      1       1      0      0         0.1333       0.1333
+          std_level@f1      1       1      0      0          5.867        5.867
+          std_level@f2      1       0      0      1        -0.2667      -0.2667
+  std_level_bound@a0.5      1       0      0      1           -1.6         -1.6
+    std_level_bound@a1      1       0      0      1         -1.867       -1.867
+
+   after both descents: cost gap to the SA reference (lower is better)
+                   arm  cells  better  equal  worse  median_change  mean_change
+pipeline_s3_bound@a0.5      1       1      0      0        -0.5597      -0.5597
+  pipeline_s3_bound@a1      1       1      0      0        -0.4053      -0.4053
+  pipeline_s3_level@f1      1       1      0      0         -1.293       -1.293
+  pipeline_s3_level@f2      1       1      0      0         -1.949       -1.949
+           std_even@f1      1       1      0      0        -0.6369      -0.6369
+           std_even@f2      1       1      0      0        -0.7334      -0.7334
+          std_level@f1      1       1      0      0        -0.6948      -0.6948
+          std_level@f2      1       1      0      0        -0.9265      -0.9265
+  std_level_bound@a0.5      1       0      0      1         0.2702       0.2702
+    std_level_bound@a1      1       1      0      0        -0.7334      -0.7334
 
 5. Checks on the collected data
 [PASS] every embedding (standard and ours) is a valid embedding of its problem
-[PASS] with intact chains every programmed model has exactly the logical energy   (4 programmed models)
+[PASS] with intact chains every programmed model has exactly the logical energy   (12 programmed models)
 [PASS] each of our embeddings is no worse than the pool embedding it started from   (1 embeddings)
-[PASS] range-aware arms: the chain strength used by the emulator is f * psi of the programmed model   (6 runs)
+[PASS] range-aware arms with one strength: the chain strength used by the emulator is f * psi of the programmed model   (18 runs)
+[PASS] a-priori arms: every chain strength lies between psi and kappa * psi (cs_min >= psi, cs_max <= kappa * psi)   (12 runs)
 [PASS] the programmed psi of every embedding equals psi* computed by the evaluator
-[PASS] percentages are percentages (raw): feasible and hit rates lie in [0, 100]
-[PASS] percentages are percentages (both): feasible and hit rates lie in [0, 100]
+[PASS] percentages are percentages (raw): they lie in [0, 100]
+[PASS] nesting (raw): good2 <= good5 <= good10 <= good20 <= feasible, and within1 <= within5
+[PASS] lying and better percentages are percentages (raw)
+[PASS] percentages are percentages (both): they lie in [0, 100]
+[PASS] nesting (both): good2 <= good5 <= good10 <= good20 <= feasible, and within1 <= within5
+[PASS] lying and better percentages are percentages (both)
 [PASS] every instance has all its runs (arms x samplers x DAC bits x seeds)   (0 incomplete)
-[PASS] TARGET our pipeline embeddings have a smaller psi* than the standard embedding in every instance   (min gain 3.500)
-[FAIL] TARGET pipeline arms are better than the standard arm in more cells than they are worse (hit rate, both descents)
+[PASS] TARGET our pipeline embeddings have a smaller psi* than the standard embedding in every instance   (min gain 2.135)
+[FAIL] TARGET pipeline arms are better than the standard arm in more cells than they are worse (RAW good reads, 10 % tolerance)
 
-9 of 10 checks passed
+14 of 15 checks passed

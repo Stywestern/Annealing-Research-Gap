@@ -1,0 +1,4 @@
+{"key": "case5|dc_ptdf|radix|p10", "seconds": 634.0715630054474, "n_runs": 51}
+{"key": "case5|dc_ptdf|radix|p5", "seconds": 756.4831306934357, "n_runs": 51}
+{"key": "case5|dc_ptdf|bounded|p10", "seconds": 749.1726684570312, "n_runs": 51}
+{"key": "case5|dc_ptdf|bounded|p5", "seconds": 1467.7257235050201, "n_runs": 51}

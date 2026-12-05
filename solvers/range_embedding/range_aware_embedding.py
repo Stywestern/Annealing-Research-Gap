@@ -346,13 +346,17 @@ class EmbeddingResult:
             {P.variables[i]: float(P.h[i]) for i in range(P.n)},
             {(P.variables[int(a)], P.variables[int(b)]): float(P.J[k]) for k, (a, b) in enumerate(P.edges)}, self.offset)
 
-    def program(self, bqm=None, *, chain_strength: float | None = None, f: float = 1.0, split: str = "level",
-                level: float | None = None, chain_couplers: str = "all"):
+    def program(self, bqm=None, *, chain_strength: float | dict | None = None, f: float = 1.0, split: str = "level",
+                level: float | None = None, chain_couplers: str = "all", chain_rule: str = "uniform", alpha: float = 1.0,
+                floor: float = 1.0, placement: str = "load"):
         """(embedded spin bqm, info dict). The chain strength is set afterwards as J_F = f * psi unless given.
         split="level" divides only what the level needs; split="even" is the standard even split (the baseline).
+        chain_rule="a_priori": one strength per chain from the placed pieces (see r2_builder), alpha * need kept between
+        floor * psi and kappa * psi; placement="chain_aware" puts less load on qubits held by few chain couplers.
         `bqm` defaults to the problem this result was made for."""
         return build(self._logical(bqm), self.embedding, self.graph, self.ratios, split=split, level=level, f=f,
-                     chain_strength=chain_strength, chain_couplers=chain_couplers)
+                     chain_strength=chain_strength, chain_couplers=chain_couplers, chain_rule=chain_rule, alpha=alpha,
+                     floor=floor, placement=placement)
 
     def embedded_bqm(self, bqm=None, **kwargs):
         """Only the embedded model; same keyword arguments as program()."""
@@ -518,11 +522,14 @@ class RangeAwareEmbedder:
         return result
 
     # ---------------------------------------------------------------------------------------- program
-    def program(self, bqm, embedding: dict, *, chain_strength: float | None = None, f: float = 1.0, split: str = "level",
-                level: float | None = None, chain_couplers: str = "all"):
-        """(embedded spin bqm, info) for ANY embedding of `bqm`, for example the one the emulator already uses."""
+    def program(self, bqm, embedding: dict, *, chain_strength: float | dict | None = None, f: float = 1.0, split: str = "level",
+                level: float | None = None, chain_couplers: str = "all", chain_rule: str = "uniform", alpha: float = 1.0,
+                floor: float = 1.0, placement: str = "load"):
+        """(embedded spin bqm, info) for ANY embedding of `bqm`, for example the one the emulator already uses.
+        Same options as EmbeddingResult.program."""
         return build(bqm, dict(embedding), self.graph, self.ratios, split=split, level=level, f=f,
-                     chain_strength=chain_strength, chain_couplers=chain_couplers)
+                     chain_strength=chain_strength, chain_couplers=chain_couplers, chain_rule=chain_rule, alpha=alpha,
+                     floor=floor, placement=placement)
 
     # ------------------------------------------------------------------------------------------ score
     def score(self, problem, embedding: dict, f: float = 1.0) -> dict:
@@ -752,6 +759,15 @@ def _run_checks():
           and np.isclose(info["chain_strength"], info["psi"]), f"{info['chain_strength']:.4g}")
     _, info5 = r.program(chain_strength=5.0)
     check("an explicit chain strength is used as given", info5["chain_strength"] == 5.0)
+    ap_bqm, ap_info = r.program(chain_rule="a_priori", placement="chain_aware")
+    cs = np.array(list(ap_info["chain_strengths"].values()))
+    check("a-priori chain strengths: one per chain, between psi and kappa * psi, intact chains keep the logical energy",
+          len(cs) == len(r.embedding) and cs.min() >= ap_info["psi"] * (1 - 1e-9)
+          and cs.max() <= r.ratios.kappa * ap_info["psi"] * (1 + 1e-9) and intact_ok(r, logical, ap_bqm),
+          f"strengths {cs.min():.4g} .. {cs.max():.4g}, psi {ap_info['psi']:.4g}")
+    via_dict, _ = r.program(chain_strength=ap_info["chain_strengths"], placement="chain_aware")
+    check("passing those strengths back as a dict builds the same model",
+          all(np.isclose(via_dict.get_quadratic(u, v), w) for (u, v), w in ap_bqm.quadratic.items()))
 
     drop_in = embed_bqm(logical, r.embedding, zep, None, ratios=r.ratios)
     same_model = (set(drop_in.variables) == set(emb_bqm.variables)

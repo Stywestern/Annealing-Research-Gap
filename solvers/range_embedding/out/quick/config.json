@@ -19,10 +19,11 @@
   5
  ],
  "f_values": [
-  1.0
+  1.0,
+  2.0
  ],
- "seeds": 2,
- "num_reads": 200,
+ "seeds": 3,
+ "num_reads": 500,
  "num_sweeps": 1000,
  "reads_per_programming": 100,
  "methods": [
@@ -54,5 +55,41 @@
  "sa_sweeps": 5000,
  "max_logical": 400,
  "zephyr_m": 12,
- "zephyr_t": 4
+ "zephyr_t": 4,
+ "good_tol_pct": 2.0,
+ "alphas": [
+  0.5,
+  1.0
+ ],
+ "diag_alphas": [
+  0.25,
+  0.35,
+  0.5,
+  0.7,
+  1.0
+ ],
+ "diag_f_values": [
+  1.0,
+  1.5,
+  2.0
+ ],
+ "diag_topk": 40,
+ "diag_random": 60,
+ "diag_temp_mults": [
+  0.25,
+  1.0,
+  4.0
+ ],
+ "diag_sweeps": [
+  1000,
+  8000
+ ],
+ "diag_logical_mults": [
+  0.25,
+  0.5,
+  1.0,
+  2.0,
+  4.0
+ ],
+ "diag_seeds": 2
 }
