@@ -16,14 +16,13 @@
   "sa"
  ],
  "dac_bits": [
-  5
+  8
  ],
  "f_values": [
-  1.0,
-  2.0
+  1.0
  ],
- "seeds": 3,
- "num_reads": 500,
+ "seeds": 4,
+ "num_reads": 1000,
  "num_sweeps": 1000,
  "reads_per_programming": 100,
  "methods": [
@@ -91,5 +90,27 @@
   2.0,
   4.0
  ],
- "diag_seeds": 2
+ "diag_seeds": 2,
+ "bench_f": 2.0,
+ "bench_taus": [
+  0.7,
+  0.3
+ ],
+ "bench_scale_mults": [
+  1.0
+ ],
+ "bench_control_mults": [
+  0.33
+ ],
+ "bench_floor": 1.0,
+ "bench_rungs": [
+  "L1",
+  "L2",
+  "L3",
+  "L4",
+  "L5"
+ ],
+ "bench_metric": "good10_pct",
+ "bench_drop_pts": 3.0,
+ "bench_cards": 5
 }

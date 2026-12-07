@@ -30,6 +30,28 @@ instance is skipped when you start again). The report is built from those files,
     out/<profile>/rows.csv         the same without the nested parts, for the EDA
     out/<profile>/report.txt       the printed tables
 
+THE BENCH (execute_bench / bench_report, switched by run_bench / report_bench in run_checks) answers one question: where does our method win or lose, and why? It changes one thing at a
+time and keeps everything else fixed:
+  * the embeddings are FROZEN: the ones the main run saved (embeddings.jsonl) are reused; missing ones are built once and saved,
+    so every later run compares the same embeddings,
+  * three regimes decide the chain strength, because the chain strength sets the scale the problem is programmed at
+        native      J_F = f * psi, the earlier arms (what each embedding does by itself)
+        scale       every chain at the device maximum and the scale set to a multiple of the STANDARD's own scale, so all arms
+                    sit at the same resolution (x1), plus a control at a third of it (a deliberately coarser model)
+        stab        iso-stability: one strength per chain = exact need at the reference state / tau, so every chain has the
+                    same safety margin 1/tau; the chain range then sets the scale, and the arm that keeps the largest scale at
+                    that stability has the better resolution. tau in PROFILES["bench_taus"]
+  * a ladder of rungs adds one imperfection at a time to the SAME programmed model
+        L1  chains forced intact, ideal coefficients            (what the landscape could give if chains never broke)
+        L2  chains forced intact, DAC-quantised pieces          (resolution only)
+        L3  chains free to break, ideal coefficients, no noise  (stability only)
+        L4  chains free, DAC                                    (stability and resolution)
+        L5  the full emulator (DAC and control noise), with the descents
+    the largest loss between rungs names the cause of each arm's result: chains, resolution, noise, or dynamics,
+  * the reference states (the logical optimum, the next best feasible states, the lowest infeasible ones) are tracked one by
+    one: their programmed energy, whether their chains are stable, and the share of reads that land exactly on them.
+Everything of the bench goes to bench_*.jsonl and bench_report.txt in the same folder.
+
 Usage: edit the calls at the bottom of this file (run_checks) and run  python demonstration.py
 Every part is a True / False argument of run_checks; its docstring lists them.
 """
@@ -75,7 +97,7 @@ except ImportError:                                      # run as a script
 PROFILES = {
     "quick": {
         "cases": ("case5",), "formulations": ("dc_ptdf",), "encodings": ("radix",), "mw_precisions": (10.0,),
-        "samplers": ("sa",), "dac_bits": (5,), "f_values": (1.0,), "seeds": 2,
+        "samplers": ("sa",), "dac_bits": (8,), "f_values": (1.0,), "seeds": 2,
         "num_reads": 200, "num_sweeps": 1000, "reads_per_programming": 100,
         "methods": ("pipeline",), "slacks": (3,), "embed_time": 15.0, "embed_seeds": 1, "embed_workers": 1,
         "n_pool": 6, "clique_variants": 1, "region": 800,
@@ -85,6 +107,8 @@ PROFILES = {
         "good_tol_pct": 2.0, "alphas": (0.5, 1.0), "diag_alphas": (0.25, 0.35, 0.5, 0.7, 1.0), "diag_f_values": (1.0, 1.5, 2.0),
         "diag_topk": 40, "diag_random": 60, "diag_temp_mults": (0.25, 1.0, 4.0), "diag_sweeps": (1000, 8000),
         "diag_logical_mults": (0.25, 0.5, 1.0, 2.0, 4.0), "diag_seeds": 2,
+        "bench_f": 2.0, "bench_taus": (0.7, 0.3), "bench_scale_mults": (1.0,), "bench_control_mults": (0.33,), "bench_floor": 1.0,
+        "bench_rungs": ("L1", "L2", "L3", "L4", "L5"), "bench_metric": "good10_pct", "bench_drop_pts": 3.0, "bench_cards": 5,
     },
     "full": {
         "cases": ("case5", "case9", "case14"), "formulations": ("dc_ptdf",), "encodings": ("radix", "bounded"),
@@ -100,6 +124,8 @@ PROFILES = {
         "diag_f_values": (1.0, 1.5, 2.0, 3.0),
         "diag_topk": 60, "diag_random": 100, "diag_temp_mults": (0.125, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0),
         "diag_sweeps": (1000, 5000, 20000), "diag_logical_mults": (0.125, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0), "diag_seeds": 3,
+        "bench_f": 2.0, "bench_taus": (0.7, 0.3), "bench_scale_mults": (1.0,), "bench_control_mults": (0.33,), "bench_floor": 1.0,
+        "bench_rungs": ("L1", "L2", "L3", "L4", "L5"), "bench_metric": "good10_pct", "bench_drop_pts": 3.0, "bench_cards": 5,
     },
 }
 STAGES = ("raw", "physical", "logical", "both")
@@ -201,6 +227,7 @@ def decode_quality(form, net, ss, ref_cost=None, c_ref=None, e_ref=None, tol_pct
     p10/p90_excess_pct   the same at the 10th and 90th percentile of the reads (spread of the distribution)
     min_excess_pct   the best read, same units (negative: it beat the reference energy)
     good2/5/10/20_pct   the "good" rate at cost tolerances of 2, 5, 10 and 20 % (the success curve)
+    opt_pct          reads that are feasible and cost no more than the reference (the tolerance-free hit rate)
     lying_pct        reads whose energy is BELOW the lowest feasible reference but that are infeasible: the landscape
                      (or the chain resolution) rewards infeasible states; better_pct: the feasible ones among them
     feasible_pct_intact / _broken   (raw stage only) feasible rate within reads with all chains intact / some chain broken
@@ -250,6 +277,7 @@ def decode_quality(form, net, ss, ref_cost=None, c_ref=None, e_ref=None, tol_pct
         out["good_pct"] = 100.0 * p
         for t in (2, 5, 10, 20):
             out[f"good{t}_pct"] = _weighted_pct(ok & (cost <= c_ref + t / 100.0 * abs(c_ref)), occ)
+        out["opt_pct"] = _weighted_pct(ok & (cost <= c_ref + 1e-9 * max(1.0, abs(c_ref))), occ)
         out["n_unique_good"] = len({k for k, g in zip(keys, good) if g})
         out["tts99"] = None if p <= 0 else (1.0 if p >= 1 else float(np.log(0.01) / np.log(1.0 - p)))
         if has_cb:
@@ -456,17 +484,29 @@ class Arm:
     kind: str
     split: str | None                  # None: the emulator's own dwave embed_bqm
     f: float | None                    # chain strength J_F = f * psi (rule "psi")
-    rule: str = "psi"                  # "psi": one strength f * psi for all chains; "bound": a-priori strength per chain
+    rule: str = "psi"                  # "psi": one strength f * psi for all chains; "bound": a-priori strength per chain;
+                                       # "scale": every chain at the device maximum, scale = mult * the standard's scale;
+                                       # "oracle": per chain, exact need at the reference state / tau (the bench's iso-stability)
     alpha: float | None = None         # rule "bound": the factor on the a-priori need
+    tau: float | None = None           # rule "oracle": the target needed fraction (0.7: every chain has a margin of 1 / 0.7)
+    mult: float | None = None          # rule "scale": the scale as a multiple of the standard arm's own scale
 
     @property
     def key(self) -> tuple:
         """Key of this arm's programming in a kind's 'programs' dict."""
-        return (self.split, self.f) if self.rule == "psi" else (self.split, "bound", self.alpha)
+        if self.rule == "psi":
+            return (self.split, self.f)
+        if self.rule == "bound":
+            return (self.split, "bound", self.alpha)
+        return (self.split, self.rule, self.tau if self.rule == "oracle" else self.mult)
 
     @property
     def placement(self) -> str:
-        return "load" if self.rule == "psi" else "chain_aware"
+        return "load" if self.rule in ("psi", "scale") else "chain_aware"
+
+    @property
+    def regime(self) -> str:
+        return {"psi": "native", "bound": "native", "scale": "scale", "oracle": "stab"}[self.rule]
 
 
 def make_arms(kinds: dict, prof: dict) -> list:
@@ -510,23 +550,27 @@ class swapped_embed_bqm:
 STAGE_METRICS = ("n_unique", "feasible_pct", "good_pct", "good2_pct", "good5_pct", "good10_pct", "good20_pct", "within1_pct",
                  "within5_pct", "med_excess_pct", "p10_excess_pct", "p90_excess_pct", "min_excess_pct", "lying_pct", "better_pct",
                  "feasible_pct_intact", "feasible_pct_broken", "min_energy", "min_energy_infeasible", "mean_energy", "cost_min_feasible", "gap_pct", "gap_vs_sa_pct",
-                 "n_unique_good", "tts99", "intact_pct", "good_pct_intact", "good_pct_broken")
+                 "n_unique_good", "tts99", "intact_pct", "good_pct_intact", "good_pct_broken", "opt_pct")
 
 
-def run_one(ctx: Context, inst: Instance, kinds: dict, arm: Arm, sampler: str, dac: int, seed: int, prof: dict,
-            temperature_mk: float | None = None, num_sweeps: int | None = None) -> tuple:
+def run_one(ctx: Context, inst: Instance, kinds: dict, arm: Arm, sampler: str, dac: int | None, seed: int, prof: dict,
+            temperature_mk: float | None = None, num_sweeps: int | None = None, ice_scale: float = 1.0, descent: bool = True,
+            states: "StateSet | None" = None) -> tuple:
     """One emulator run. Returns (flat row, nested extras). Paired design: the emulator seed is the same for every arm.
-    temperature_mk / num_sweeps override the emulator's sampler temperature and sweep count (used by the diagnostics)."""
+    temperature_mk / num_sweeps override the emulator's sampler temperature and sweep count (used by the diagnostics).
+    dac None: no quantisation. ice_scale multiplies the control-noise sigmas (0: no noise). descent False: only the raw
+    stage is computed (no descents, much cheaper). states: also record the share of reads that land exactly on the
+    reference states of this StateSet (the bench)."""
     kind = kinds[arm.kind]
     sk = {"num_sweeps": prof["num_sweeps"] if num_sweeps is None else int(num_sweeps)}
     if sampler == "sqa":
         sk["trotter_slices"] = 32
-    qpu = s5.EmulatedQPU(hardware=ctx.hw, sampler=sampler, sampler_kwargs=sk, dac_bits=dac, ice_sigma_h=prof["ice_sigma_h"],
-                         ice_sigma_j=prof["ice_sigma_j"], use_extended_j=True, seed=seed, schedule=ctx.schedule,
+    qpu = s5.EmulatedQPU(hardware=ctx.hw, sampler=sampler, sampler_kwargs=sk, dac_bits=dac, ice_sigma_h=prof["ice_sigma_h"] * ice_scale,
+                         ice_sigma_j=prof["ice_sigma_j"] * ice_scale, use_extended_j=True, seed=seed, schedule=ctx.schedule,
                          temperature_mk=temperature_mk)
     call = dict(logical_bqm=inst.bqm, embedding=kind["embedding"], num_reads=prof["num_reads"],
                 reads_per_programming=prof["reads_per_programming"], chain_break_method="majority", postprocess=None,
-                keep_stages=True, include_provenance=False)
+                keep_stages=descent, include_provenance=False)
 
     prog = None
     t0 = time.time()
@@ -535,7 +579,8 @@ def run_one(ctx: Context, inst: Instance, kinds: dict, arm: Arm, sampler: str, d
         result = qpu.sample(**call)
     else:
         prog = kind["programs"][arm.key]
-        call.update(chain_strength=dict(prog["chain_strengths"]) if arm.rule == "bound" else float(prog["chain_strength"]))
+        per_chain = arm.rule in ("bound", "oracle")                     # one strength per chain; the others use one number
+        call.update(chain_strength=dict(prog["chain_strengths"]) if per_chain else float(prog["chain_strength"]))
         with swapped_embed_bqm(s5, ctx.ratios, arm.split, arm.placement):
             result = qpu.sample(**call)
     run_s = time.time() - t0
@@ -561,10 +606,13 @@ def run_one(ctx: Context, inst: Instance, kinds: dict, arm: Arm, sampler: str, d
            "temp_mk": info["temperature_used_mk"], "sweeps": sk["num_sweeps"], "run_seconds": run_s}
     for st, run_info in info["postprocess_runs"].items():          # flips of each descent: does the descent do any work?
         row[f"flips_{st}"] = run_info.get("flips")
-    for st in STAGES:
-        q = decode_quality(inst.formulator, inst.net, result.stages[st], inst.ref_cost, inst.c_ref, inst.e_ref, prof["good_tol_pct"])
+    stages = {st: result.stages[st] for st in STAGES} if descent else {"raw": result.raw_sampleset}
+    for st, ss in stages.items():
+        q = decode_quality(inst.formulator, inst.net, ss, inst.ref_cost, inst.c_ref, inst.e_ref, prof["good_tol_pct"])
         for k in STAGE_METRICS:
             row[f"{st}_{k}"] = q.get(k)
+        if states is not None:
+            row.update(hits_on_states(ss, states, st))
     row["n_reads"] = prof["num_reads"]
     return row, {"mapping": safe(m)}
 
@@ -782,11 +830,14 @@ def report(out: Path, prof: dict) -> bool:
         check("TARGET our pipeline embeddings have a smaller psi* than the standard embedding in every instance",
               bool((pip["gain_vs_standard"] > 1 + 1e-9).all()) if len(pip) else False,
               f"min gain {pip['gain_vs_standard'].min():.3f}" if len(pip) else "no pipeline embeddings")
-    d = paired(rows, "raw_good10_pct", True)
-    if len(d):
-        full = d[d["arm"].str.startswith("pipeline")]
-        check("TARGET pipeline arms are better than the standard arm in more cells than they are worse (RAW good reads, 10 % tolerance)",
-              bool((full["better"] > full["worse"]).all()) if len(full) else False)
+    # the finished method is the a-priori arm (chain-aware placement, per-chain strengths); the other arms are ablations
+    for metric, label in (("raw_good10_pct", "RAW good reads, 10 % tolerance"), ("both_good10_pct", "good reads after both descents, 10 % tolerance")):
+        d = paired(rows, metric, True)
+        if len(d):
+            ours = d[d["arm"].str.startswith("pipeline") & d["arm"].str.contains("_bound@")]
+            check(f"TARGET our a-priori pipeline arms are better than the standard arm in more cells than they are worse ({label})",
+                  bool((ours["better"] > ours["worse"]).all()) if len(ours) else False,
+                  f"{len(ours)} arms, better/worse " + ", ".join(f"{r.arm}: {r.better}/{r.worse}" for r in ours.itertuples()))
     rep.say(f"\n{sum(results)} of {len(results)} checks passed")
     rep.save()
     return all(r for r in results)
@@ -815,6 +866,15 @@ class ProgrammedModel:
     chain_limit: float           # largest chain coupling the device accepts (device units)
 
 
+def _ownership(ideal, embedding: dict, variables: list) -> tuple:
+    """(own, is_chain): for every physical qubit (order of ideal.labels) the index of its logical variable, and per coupler
+    whether it joins two qubits of the same chain."""
+    var_index = {v: i for i, v in enumerate(variables)}
+    qubit_owner = {q: v for v, chain in embedding.items() for q in chain}
+    own = np.array([var_index[qubit_owner[q]] for q in ideal.labels])
+    return own, own[ideal.rows] == own[ideal.cols]
+
+
 def programmed_model(ctx: Context, inst: Instance, kinds: dict, arm: Arm, dac: int, prof: dict, f: float | None = None,
                      alpha: float | None = None, placement: str | None = None) -> ProgrammedModel:
     """Steps 1 and 2 of EmulatedQPU.sample (embed, scale, quantise), without sampling and without control noise.
@@ -835,16 +895,14 @@ def programmed_model(ctx: Context, inst: Instance, kinds: dict, arm: Arm, dac: i
             strength = dict(info["chain_strengths"])
         elif f is not None:
             strength = float(ctx.embedder.program(inst.bqm, emb, split=arm.split, f=f, placement=placement)[1]["chain_strength"])
-        else:
-            strength = float(kinds[arm.kind]["programs"][arm.key]["chain_strength"])
+        else:                                                      # the strengths the arm's program holds (a number or one per chain)
+            prog = kinds[arm.kind]["programs"][arm.key]
+            strength = dict(prog["chain_strengths"]) if arm.rule == "oracle" else float(prog["chain_strength"])
         embedded = range_aware_embed_bqm(spin, emb, ctx.hw.graph, strength, ratios=ctx.ratios, split=arm.split, placement=placement)
 
     ideal = IsingArrays.from_bqm(embedded)
     variables = list(spin.variables)
-    var_index = {v: i for i, v in enumerate(variables)}
-    qubit_owner = {q: v for v, chain in emb.items() for q in chain}
-    own = np.array([var_index[qubit_owner[q]] for q in ideal.labels])
-    is_chain = own[ideal.rows] == own[ideal.cols]
+    own, is_chain = _ownership(ideal, emb, variables)
     chain_range = ctx.hw.extended_j_range
     scaled, factor = scale_to_hardware(ideal, ctx.hw.h_range, ctx.hw.j_range, is_chain=is_chain, chain_j_range=chain_range)
     programmed = quantise(scaled, ctx.hw.h_range, ctx.hw.j_range, dac, is_chain=is_chain, chain_j_range=chain_range)
@@ -933,13 +991,17 @@ def _subsets(length: int, rng) -> np.ndarray:
     return np.vstack([np.eye(length), random[keep]])
 
 
-def chain_stability(pm: ProgrammedModel, st: StateSet, chain_mult: float = 1.0, n_states: int = 4, seed: int = 0) -> dict:
+def chain_stability(pm: ProgrammedModel, st: StateSet, chain_mult: float = 1.0, n_states: int = 4, seed: int = 0,
+                    indices=None, vectors: bool = False) -> dict:
     """Is the intact-chain state a local minimum of the programmed model with respect to chain breaks?
     For a set S of qubits of one chain, flipping S changes the energy by  dE_problem (fields and problem couplings, which
     may favour the break) + dE_chain (the chain bonds that get cut, always positive). The state is stable when the sum is
     >= 0 for every S. lambda = how many times stronger the chain bonds would have to be (>1: unstable now). The needed bond
     strength is compared with what the device accepts (chain_limit): needed > limit means no chain strength can stabilise
-    this state at this scale, the whole problem would have to be scaled down.  chain_mult scales the bonds (self-check)."""
+    this state at this scale, the whole problem would have to be scaled down.  chain_mult scales the bonds (self-check).
+    indices: rows of st to test (default: the best state and the next best feasible ones, n_states of them; the first row is
+    the reference of the summary). vectors=True also returns, per chain, the need in the units of the model (the largest over
+    the tested states, 'need_vec', for the chains 'chain_vars' = indices into pm.variables) and one record per tested state."""
     ar = pm.programmed
     n = len(ar.labels)
     Ap, Ac = np.zeros((n, n)), np.zeros((n, n))
@@ -954,7 +1016,7 @@ def chain_stability(pm: ProgrammedModel, st: StateSet, chain_mult: float = 1.0, 
     load = np.abs(ar.h).copy()                                           # per qubit: |field| + |problem couplings| on it
     np.add.at(load, ar.rows[~pm.is_chain], np.abs(ar.J[~pm.is_chain]))
     np.add.at(load, ar.cols[~pm.is_chain], np.abs(ar.J[~pm.is_chain]))
-    tested = np.flatnonzero(np.isin(st.group, ("best", "top")))[:n_states]
+    tested = np.flatnonzero(np.isin(st.group, ("best", "top")))[:n_states] if indices is None else np.asarray(indices, dtype=int)
 
     per_state = []
     for si in tested:
@@ -981,13 +1043,13 @@ def chain_stability(pm: ProgrammedModel, st: StateSet, chain_mult: float = 1.0, 
             bound = float((subsets[c.size] @ load[c] / np.maximum(cut, 1.0)).max())
             need_c.append(lam * bond)
             bound_c.append(bound)
-        per_state.append({"n_unstable": n_unstable, "worst_margin": worst, "lam_max": lam_max, "needed_max": needed_max,
+        per_state.append({"state": int(si), "n_unstable": n_unstable, "worst_margin": worst, "lam_max": lam_max, "needed_max": needed_max,
                           "need": np.array(need_c), "bound": np.array(bound_c)})
 
     bonds_all = np.abs(Ac[Ac != 0])
     best = per_state[0]
     need, bound = best["need"], best["bound"]
-    return {"n_chains": len(chains), "n_states_tested": len(per_state),
+    result = {"n_chains": len(chains), "n_states_tested": len(per_state),
             "n_unstable": best["n_unstable"], "n_states_unstable": int(sum(p["n_unstable"] > 0 for p in per_state)),
             "worst_margin_problem_units": best["worst_margin"] / pm.factor, "lam_max": best["lam_max"],
             "needed_bond": best["needed_max"], "chain_limit": pm.chain_limit, "needed_fraction": best["needed_max"] / pm.chain_limit,
@@ -1000,6 +1062,11 @@ def chain_stability(pm: ProgrammedModel, st: StateSet, chain_mult: float = 1.0, 
             "n_bound_above_limit": int((bound > pm.chain_limit).sum()),
             "bound_ge_need": bool(np.all(bound >= need * (1 - 1e-9) - 1e-12)),
             "bound_over_need_median": float(np.median(bound[need > 1e-9] / need[need > 1e-9])) if (need > 1e-9).any() else None}
+    if vectors:
+        result["need_vec"] = np.max([p["need"] for p in per_state], axis=0)
+        result["chain_vars"] = [v for v in range(len(pm.variables)) if (pm.own == v).sum() > 1]
+        result["per_state"] = [{k: p[k] for k in ("state", "n_unstable", "worst_margin", "lam_max", "needed_max")} for p in per_state]
+    return result
 
 
 def base_temperature(hw) -> float:
@@ -1274,24 +1341,537 @@ def diagnose_report(out: Path, prof: dict) -> bool:
     return all(results)
 
 
+# ================================================================================================= the bench
+# Where does our method win or lose, and why?  Every comparison below changes ONE thing and keeps the rest fixed (see the
+# docstring at the top of the file: frozen embeddings, three regimes, the ladder L1..L5, the reference states one by one).
+RUNG_ORDER = ("L1", "L2", "L3", "L4", "L5")
+RUNG_TEXT = {"L1": "chains intact, ideal coefficients", "L2": "chains intact, DAC-quantised pieces",
+             "L3": "chains free, ideal coefficients, no noise", "L4": "chains free, DAC, no noise",
+             "L5": "full emulator (DAC and control noise), with the descents"}
+
+
+def hits_on_states(ss, st: StateSet, stage: str, n_top: int = 5) -> dict:
+    """Share (%) of the reads of a BINARY logical sampleset that ARE the logical best state, one of the n_top best feasible
+    states (the best included), or the lowest infeasible state of the StateSet: where exactly the reads land."""
+    pos = {v: i for i, v in enumerate(ss.variables)}
+    spins = 2 * np.asarray(ss.record.sample)[:, [pos[v] for v in st.variables]].astype(np.int16) - 1
+    occ = np.asarray(ss.record.num_occurrences, dtype=float)
+    reads = [row.astype(np.int8).tobytes() for row in spins]
+
+    def keys(rows) -> set:
+        return {st.S[i].astype(np.int8).tobytes() for i in rows}
+
+    top = np.flatnonzero(st.group == "top")[: n_top - 1]
+    wanted = {"hit_best_pct": keys([0]), f"hit_top{n_top}_pct": keys([0, *top]),
+              "hit_inf_pct": keys(np.flatnonzero(st.group == "infeasible")[:1])}
+    return {f"{stage}_{name}": 100.0 * sum(o for k, o in zip(reads, occ) if k in ks) / float(occ.sum()) for name, ks in wanted.items()}
+
+
+# ------------------------------------------------------------------------------------------- the regimes
+def margin_strengths(needs, psi: float, tau: float, floor: float = 1.0) -> np.ndarray:
+    """Iso-stability: one strength per chain = its exact need / tau (a safety margin of 1 / tau), never below floor * psi.
+    There is no upper cap: a strength above what the chain range allows makes the emulator scale the WHOLE model down, and
+    that lost scale is exactly the price of the stability."""
+    return np.maximum(np.asarray(needs, dtype=float) / tau, floor * psi)
+
+
+def scale_strength(chain_limit: float, target_scale: float) -> float:
+    """One strength for all chains such that the chain range binds exactly at target_scale (strength * scale = chain_limit):
+    the chains sit at the device maximum and the problem is programmed at the scale asked for."""
+    return chain_limit / target_scale
+
+
+def reference_arm(arm: Arm) -> str:
+    """The standard-embedding arm that `arm` is compared with under the same condition (its own regime)."""
+    if arm.rule == "scale":
+        return f"std_even_scale@x{arm.mult:g}"
+    if arm.rule == "oracle":
+        return f"std_even_oracle@t{arm.tau:g}"
+    return "standard"
+
+
+def bench_profile(prof: dict) -> dict:
+    """The profile the bench builds arms and programs with: the native chain strength is f = bench_f, no a-priori arms."""
+    return {**prof, "f_values": (prof["bench_f"],), "alphas": ()}
+
+
+def bench_arms(kinds: dict, prof: dict) -> list:
+    """The native arms (the earlier ones), then the scale regime with its control, then the iso-stability regime."""
+    arms = make_arms(kinds, bench_profile(prof))
+    ours = [k for k in kinds if k != "standard"]
+    for mult in prof["bench_scale_mults"]:
+        arms += [Arm(f"std_even_scale@x{mult:g}", "standard", "even", None, "scale", mult=mult),
+                 Arm(f"std_level_scale@x{mult:g}", "standard", "level", None, "scale", mult=mult)]
+        arms += [Arm(f"{k}_scale@x{mult:g}", k, "level", None, "scale", mult=mult) for k in ours]
+    for mult in prof["bench_control_mults"]:                           # the control: a deliberately coarser standard
+        arms.append(Arm(f"std_even_scale@x{mult:g}", "standard", "even", None, "scale", mult=mult))
+    for tau in prof["bench_taus"]:
+        arms += [Arm(f"std_even_oracle@t{tau:g}", "standard", "even", None, "oracle", tau=tau),
+                 Arm(f"std_level_oracle@t{tau:g}", "standard", "level", None, "oracle", tau=tau)]
+        arms += [Arm(f"{k}_oracle@t{tau:g}", k, "level", None, "oracle", tau=tau) for k in ours]
+    return arms
+
+
+def reference_needs(ctx: Context, inst: Instance, embedding: dict, split: str, placement: str, st: StateSet, n_states: int = 4) -> dict:
+    """{variable: bond strength its chain exactly needs}, in problem units, the largest over the best n_states feasible
+    states of st. The pieces do not depend on the chain strength, so the provisional model uses f = 1. This is the ORACLE
+    of the bench (it uses the reference states); the method itself would need an estimate."""
+    embedded, _ = ctx.embedder.program(inst.bqm, embedding, split=split, f=1.0, placement=placement)
+    ideal = IsingArrays.from_bqm(embedded)
+    own, is_chain = _ownership(ideal, embedding, st.variables)
+    pm = ProgrammedModel(None, st.variables, own, ideal, ideal, 1.0, is_chain, float(max(abs(x) for x in ctx.hw.extended_j_range)))
+    res = chain_stability(pm, st, n_states=n_states, vectors=True)
+    return {st.variables[v]: float(x) for v, x in zip(res["chain_vars"], res["need_vec"])}
+
+
+def add_bench_programs(ctx: Context, inst: Instance, kinds: dict, st: StateSet, arms: list, prof: dict) -> None:
+    """Adds the programs of the scale and oracle arms to their embeddings (they need the instance's reference states and
+    the standard arm's own scale, so they cannot be made with the embeddings)."""
+    std_factor = programmed_model(ctx, inst, kinds, Arm("standard", "standard", None, None), prof["dac_bits"][0], prof).factor
+    limit = float(max(abs(x) for x in ctx.hw.extended_j_range))
+    needs = {}
+    for arm in (a for a in arms if a.rule in ("scale", "oracle")):
+        emb = kinds[arm.kind]["embedding"]
+        _, info = ctx.embedder.program(inst.bqm, emb, split=arm.split, f=1.0, placement=arm.placement)
+        if arm.rule == "scale":
+            strengths = {v: scale_strength(limit, arm.mult * std_factor) for v in emb}
+        else:
+            if (arm.kind, arm.split) not in needs:
+                needs[(arm.kind, arm.split)] = reference_needs(ctx, inst, emb, arm.split, arm.placement, st)
+            need = needs[(arm.kind, arm.split)]
+            strengths = {v: float(margin_strengths(need.get(v, 0.0), info["psi"], arm.tau, prof["bench_floor"])) for v in emb}
+        kinds[arm.kind]["programs"][arm.key] = {"psi": info["psi"], "psi_star": info["psi_star"], "chain_strength": max(strengths.values()),
+                                                "chain_strengths": strengths, "max_load": info["max_load"], "intact_ok": True}
+
+
+# --------------------------------------------------------------------------------- the states, one by one
+def state_cards(pm: ProgrammedModel, st: StateSet, n_top: int, n_inf: int = 2) -> list:
+    """One card per reference state (the best, the next n_top feasible ones, the n_inf lowest infeasible ones): its energy gap
+    above the best in the logical model and in the programmed model (intact chains, quantised), the rank each model gives it,
+    and whether its chains are stable there (chains that can lower the energy by breaking, and the worst margin)."""
+    top = np.flatnonzero(st.group == "top")[:n_top]
+    inf = np.flatnonzero(st.group == "infeasible")[:n_inf]
+    idx = np.concatenate([[0], top, inf]).astype(int)
+    labels = ["best"] + [f"top{i + 1}" for i in range(len(top))] + [f"infeasible{i + 1}" for i in range(len(inf))]
+
+    dl = st.E[idx] - st.E[0]
+    dp = ising_energies(pm.programmed, st.S[idx][:, pm.own].astype(float)) / pm.factor
+    dp = dp - dp[0]
+    stab = chain_stability(pm, st, indices=idx, vectors=True)["per_state"]
+    rank_l, rank_p = np.argsort(np.argsort(dl)) + 1, np.argsort(np.argsort(dp)) + 1
+    return [{"state": lab, "logical_gap": float(dl[i]), "programmed_gap": float(dp[i]), "rank_logical": int(rank_l[i]),
+             "rank_programmed": int(rank_p[i]), "n_unstable_chains": stab[i]["n_unstable"], "worst_margin": stab[i]["worst_margin"] / pm.factor}
+            for i, lab in enumerate(labels)]
+
+
+# ------------------------------------------------------------------------- the ladder: chains forced intact
+def effective_logical(ar, pm: ProgrammedModel):
+    """The logical model that intact chains present: the field of a variable is the sum of the fields on its qubits, the
+    coupling of two variables the sum of the pieces between their chains (chain couplers drop out). ar is the ideal model
+    scaled to the device, or the programmed (quantised) one."""
+    n = len(pm.variables)
+    h = np.bincount(pm.own, weights=ar.h, minlength=n)
+    cross = ~pm.is_chain
+    a, b = pm.own[ar.rows[cross]], pm.own[ar.cols[cross]]
+    pair = {}
+    for i, j, w in zip(np.minimum(a, b), np.maximum(a, b), ar.J[cross]):
+        pair[(int(i), int(j))] = pair.get((int(i), int(j)), 0.0) + float(w)
+    return IsingArrays(labels=list(pm.variables), h=h, rows=np.array([k[0] for k in pair], dtype=int),
+                       cols=np.array([k[1] for k in pair], dtype=int), J=np.array(list(pair.values()), dtype=float))
+
+
+def logical_rung(ctx: Context, inst: Instance, arm: Arm, pm: ProgrammedModel, st: StateSet, rung: str, seed: int, prof: dict) -> dict:
+    """Rungs L1 / L2: the emulator's own sampler on the logical model the intact chains present, at the arm's scale (L1: ideal
+    coefficients, L2: the quantised pieces). Chains cannot break here, so this is what the landscape alone can give."""
+    ar = effective_logical(pm.ideal if rung == "L1" else pm.programmed, pm)
+    if rung == "L1":
+        ar = ar.with_values(h=ar.h * pm.factor, J=ar.J * pm.factor)
+    sampler = prof["samplers"][0]
+    sk = {"num_sweeps": prof["num_sweeps"]}
+    if sampler == "sqa":
+        sk["trotter_slices"] = 32
+    qpu = s5.EmulatedQPU(hardware=ctx.hw, sampler=sampler, sampler_kwargs=sk, dac_bits=None, ice_sigma_h=0.0, ice_sigma_j=0.0,
+                         use_extended_j=True, seed=seed, schedule=ctx.schedule)
+    X = qpu.sampler.sample(ar, prof["num_reads"], seed=seed)
+    spin = inst.bqm.change_vartype(dimod.SPIN, inplace=False)
+    ss = dimod.SampleSet.from_samples((X, ar.labels), energy=spin.energies((X, ar.labels)), vartype=dimod.SPIN)
+    ss = ss.change_vartype(dimod.BINARY, inplace=False)
+
+    q = decode_quality(inst.formulator, inst.net, ss, inst.ref_cost, inst.c_ref, inst.e_ref, prof["good_tol_pct"])
+    row = {"instance": inst.key, "case": inst.case, "encoding": inst.encoding, "mw_precision": inst.mw_precision, "sampler": sampler,
+           "dac_bits": None, "seed": seed, "arm": arm.name, "kind": arm.kind, "scale_factor": pm.factor, "n_reads": prof["num_reads"]}
+    for k in STAGE_METRICS:
+        row[f"raw_{k}"] = q.get(k)
+    row.update(hits_on_states(ss, st, "raw"))
+    return row
+
+
+def bench_run(ctx: Context, inst: Instance, kinds: dict, arm: Arm, pm: ProgrammedModel, st: StateSet, rung: str, seed: int, prof: dict) -> dict:
+    """One row of the ladder: the arm at one rung. L1 / L2 sample the logical model of the intact chains; L3 / L4 / L5 are
+    emulator runs with an increasing share of the real mapping (no DAC and no noise, DAC only, DAC and noise with descents)."""
+    if rung in ("L1", "L2"):
+        row = logical_rung(ctx, inst, arm, pm, st, rung, seed, prof)
+    else:
+        row, _ = run_one(ctx, inst, kinds, arm, prof["samplers"][0], None if rung == "L3" else prof["dac_bits"][0], seed, prof,
+                         ice_scale=1.0 if rung == "L5" else 0.0, descent=(rung == "L5"), states=st)
+    return {**row, "rung": rung, "regime": arm.regime, "ref_arm": reference_arm(arm)}
+
+
+def frozen_kinds(inst: Instance, ctx: Context, prof: dict, out: Path) -> dict:
+    """The embeddings saved for this instance, so that every run compares the SAME embeddings (the search is time-limited and
+    differs from run to run). An instance without saved embeddings gets them built once and saved."""
+    if any(r["instance"] == inst.key for r in read_jsonl(out / "embeddings.jsonl")):
+        kinds = kinds_from_files(inst, ctx, prof, out)
+        print(f"      embeddings: frozen, read from {out.name}/embeddings.jsonl ({', '.join(kinds)})")
+        return kinds
+    kinds = build_embeddings(inst, ctx, prof)
+    for name, k in kinds.items():
+        append_jsonl(out / "embeddings.jsonl", embedding_record(inst, name, k))
+    print(f"      embeddings: built and saved ({', '.join(kinds)})")
+    return kinds
+
+
+def execute_bench(profile: str, prof: dict, out: Path, resume: bool) -> None:
+    """For every instance: freeze the embeddings, make the arms of the three regimes, write the sampler-free numbers of every
+    arm (fidelity, chain stability, the state cards), then run every arm at every rung of the ladder for every seed."""
+    out.mkdir(parents=True, exist_ok=True)
+    files = {n: out / f"bench_{n}.jsonl" for n in ("rows", "diag", "done")}
+    if not resume:
+        for f in files.values():
+            f.unlink(missing_ok=True)
+    (out / "bench_config.json").write_text(json.dumps({"profile": profile, **safe(prof)}, indent=1))
+
+    bprof = bench_profile(prof)
+    done = {r["key"] for r in read_jsonl(files["done"])}
+    ctx = make_context(prof)
+    dac = prof["dac_bits"][0]
+
+    grid = [(c, f, e, p) for c in prof["cases"] for f in prof["formulations"] for e in prof["encodings"] for p in prof["mw_precisions"]]
+    for n, (case, formulation, encoding, prec) in enumerate(grid, 1):
+        key = f"{case}|{formulation}|{encoding}|p{prec:g}"
+        if key in done:
+            print(f"[{n}/{len(grid)}] {key}: already done, skipped")
+            continue
+        t_inst = time.time()
+        try:
+            inst = build_instance(case, formulation, encoding, prec, prof)
+            print(f"[{n}/{len(grid)}] {key}: {inst.record['n_logical']} logical variables, reference cost {inst.ref_cost}")
+            kinds = frozen_kinds(inst, ctx, bprof, out)
+            st = logical_states(inst, prof)
+            arms = bench_arms(kinds, prof)
+            add_bench_programs(ctx, inst, kinds, st, arms, bprof)
+            models = {a.name: programmed_model(ctx, inst, kinds, a, dac, bprof) for a in arms}
+            print(f"      {len(arms)} arms, rungs {list(prof['bench_rungs'])}, {prof['seeds']} seeds; "
+                  f"{len(st.E)} reference states ({int(st.feasible.sum())} feasible)")
+
+            # sampler-free numbers of every arm: scale, stability at the reference state, fidelity, the state cards
+            stabs = {a.name: chain_stability(models[a.name], st) for a in arms}
+            std = models["standard"]
+            eff_std = std.factor / max(1.0, stabs["standard"]["needed_fraction"])
+            for arm in arms:
+                pm, nf = models[arm.name], stabs[arm.name]["needed_fraction"]
+                base = {"instance": key, "arm": arm.name, "kind": arm.kind, "regime": arm.regime, "split": arm.split or "dwave"}
+                lam = stabs[arm.name]["lam_max"]
+                append_jsonl(files["diag"], {"test": "arm", **base, "n_qubits": kinds[arm.kind]["static"]["n_qubits"],
+                                             "psi_star": kinds[arm.kind]["static"]["psi_star"], "scale": pm.factor,
+                                             "scale_vs_std": pm.factor / std.factor, "eff_vs_std": pm.factor / max(1.0, nf) / eff_std,
+                                             "margin": (1.0 / lam) if lam > 0 else None, **fidelity(pm, st), **stabs[arm.name]})
+                for card in state_cards(pm, st, prof["bench_cards"]):
+                    append_jsonl(files["diag"], {"test": "card", **base, **card})
+
+            # the ladder
+            total = len(arms) * len(prof["bench_rungs"]) * prof["seeds"]
+            count = 0
+            for seed in range(prof["seeds"]):
+                for arm in arms:
+                    for rung in prof["bench_rungs"]:
+                        append_jsonl(files["rows"], bench_run(ctx, inst, kinds, arm, models[arm.name], st, rung, seed, prof))
+                        count += 1
+                    print(f"      seed {seed} {arm.name:<28} {count}/{total} runs")
+            append_jsonl(files["done"], {"key": key, "seconds": time.time() - t_inst, "n_runs": count})
+        except Exception as exc:                                         # keep going: the failure is part of the data
+            print(f"[{n}/{len(grid)}] {key}: FAILED  {type(exc).__name__}: {exc}")
+            append_jsonl(files["done"], {"key": key, "error": f"{type(exc).__name__}: {exc}"})
+
+
+# ------------------------------------------------------------------------------------------ the bench report
+def verdict_from_ladder(v: dict, drop_pts: float, low_pts: float = 5.0) -> str:
+    """The cause of an arm's result, from its ladder (v = {rung: metric in %}). The largest loss decides, if it is at least
+    drop_pts points:  resolution (L3 -> L4: the DAC hurts the same physical model),  chains (L1 -> L3: letting the chains break
+    hurts; this includes the difference between sampling one logical spin and sampling its chain),  noise (L4 -> L5: the
+    control errors hurt). With no such loss the arm is 'ok', or 'dynamics' when even L1, the landscape with intact chains and
+    ideal coefficients, rarely finds the target (the sampler is the limit). L2 is not used: a logical model made of summed
+    pieces has a larger energy scale than the physical one, so its dynamics are not comparable with L3 - L5."""
+    if any(v.get(r) is None or np.isnan(v[r]) for r in RUNG_ORDER):
+        return "incomplete"
+    losses = {"resolution": v["L3"] - v["L4"], "chains": v["L1"] - v["L3"], "noise": v["L4"] - v["L5"]}
+    name, size = max(losses.items(), key=lambda kv: kv[1])
+    if size >= drop_pts:
+        return name
+    return "dynamics" if v["L1"] < low_pts else "ok"
+
+
+def _sorted(df: pd.DataFrame, arm_order: list) -> pd.DataFrame:
+    """Rows by instance, then by the order the arms were made in (native, scale, stab)."""
+    df = df.copy()
+    df["arm"] = pd.Categorical(df["arm"], categories=arm_order, ordered=True)
+    return df.sort_values(["instance", "arm"]).assign(arm=lambda d: d["arm"].astype(str)).reset_index(drop=True)
+
+
+def paired_by_regime(R: pd.DataFrame, rungs: list, metric: str) -> pd.DataFrame:
+    """Per rung, every arm against the standard-embedding arm of its own regime (R['ref_arm']): in how many instances is the
+    seed-mean better / equal / worse, and the median change in points."""
+    meta = R.drop_duplicates("arm").set_index("arm")[["regime", "ref_arm"]]
+    out = []
+    for rung in rungs:
+        cells = R[R["rung"] == rung].groupby(["instance", "arm"])[metric].mean().unstack("arm")
+        for arm in cells.columns:
+            ref = meta.loc[arm, "ref_arm"]
+            if arm == ref or ref not in cells:
+                continue
+            d = (cells[arm] - cells[ref]).dropna()
+            if d.empty:
+                continue
+            out.append({"regime": meta.loc[arm, "regime"], "rung": rung, "arm": arm, "vs": ref, "cells": len(d),
+                        "better": int((d > 1e-9).sum()), "equal": int((d.abs() <= 1e-9).sum()), "worse": int((d < -1e-9).sum()),
+                        "median_change": float(d.median())})
+    return pd.DataFrame(out)
+
+
+def bench_report(out: Path, prof: dict) -> bool:
+    rep = Report(out / "bench_report.txt")
+    R = pd.DataFrame(read_jsonl(out / "bench_rows.jsonl"))
+    diag = read_jsonl(out / "bench_diag.jsonl")
+    A = pd.DataFrame([d for d in diag if d.get("test") == "arm"])
+    C = pd.DataFrame([d for d in diag if d.get("test") == "card"])
+    if R.empty or A.empty:
+        rep.say("no bench results yet: run  run_checks(run_bench=True, ...)")
+        return False
+    R.to_csv(out / "bench_rows.csv", index=False)
+
+    metric_name = prof["bench_metric"]
+    metric = f"raw_{metric_name}"
+    rungs = [r for r in RUNG_ORDER if r in set(R["rung"])]
+    arm_order = list(R["arm"].drop_duplicates())
+    meta = R.drop_duplicates("arm").set_index("arm")[["regime", "ref_arm", "kind"]]
+    rep.say(f"=== bench report: {R['instance'].nunique()} instances, {len(arm_order)} arms, rungs {rungs}, {len(R)} runs; "
+            f"the success metric is {metric_name} of the RAW reads (chain-resolved, before any descent) ===")
+    for r in rungs:
+        rep.say(f"   {r}: {RUNG_TEXT[r]}")
+
+    # 1. what each arm programs, no sampler
+    cols = ["instance", "arm", "regime", "n_qubits", "psi_star", "scale_vs_std", "needed_fraction", "lam_max", "n_unstable", "eff_vs_std",
+            "rank_opt", "n_preferred_infeasible"]
+    rep.table(_sorted(A, arm_order)[[c for c in cols if c in A]],
+              "1. What each arm programs (no sampler). scale_vs_std = programmed scale / the standard arm's scale. needed_fraction = the bond the "
+              "worst chain needs at the reference state / the device's chain limit (> 1: no chain strength can hold it at this scale); lam_max = "
+              "how many times stronger the chain bonds would have to be (> 1: some chain breaks at the programmed minimum); n_unstable = chains "
+              "that can lower the energy by breaking; eff_vs_std = (scale / max(1, needed_fraction)) relative to the standard, the resolution "
+              "the chains can actually support; rank_opt / n_preferred_infeasible = how many states, and how many infeasible ones, the programmed "
+              "model puts below the logical optimum (1 / 0 is a faithful landscape)")
+
+    # 2. the ladder
+    for m in dict.fromkeys([metric_name, "feasible_pct", "good_pct", "opt_pct"]):
+        piv = R.groupby(["instance", "arm", "rung"])[f"raw_{m}"].mean().unstack("rung").reindex(columns=rungs).reset_index()
+        rep.table(_sorted(piv, arm_order), f"2. The ladder, {m} (mean over seeds, % of reads). Moving right adds one imperfection; "
+                                           f"L1 is what the landscape could give if chains never broke")
+
+    # 3. what costs each arm its result
+    piv = R.groupby(["instance", "arm", "rung"])[metric].mean().unstack("rung").reindex(columns=list(RUNG_ORDER)).reset_index()
+    piv["resolution"] = piv["L3"] - piv["L4"]
+    piv["chains"] = piv["L1"] - piv["L3"]
+    piv["noise"] = piv["L4"] - piv["L5"]
+    piv["verdict"] = [verdict_from_ladder({r: row[r] for r in RUNG_ORDER}, prof["bench_drop_pts"]) for _, row in piv.iterrows()]
+    piv = _sorted(piv, arm_order)
+    rep.table(piv, f"3. What costs each arm its result ({metric_name}). resolution = L3 - L4 (DAC), chains = L1 - L3 (free chains), noise = L4 - L5 "
+                   f"(control errors); the verdict is the largest loss if it is at least {prof['bench_drop_pts']:g} points, 'ok' if none, "
+                   f"'dynamics' if even L1 is below 5 %")
+    piv["regime"] = piv["arm"].map(meta["regime"])
+    rep.table(pd.crosstab(piv["regime"], piv["verdict"]).reset_index(), "   verdicts per regime (number of arm x instance cells)")
+
+    # 4. ours against the standard, under the same condition
+    P = paired_by_regime(R, rungs, metric)
+    rep.table(P, f"4. Every arm against the standard-embedding arm of its own regime, per rung ({metric_name}; cells = instances; change in points). "
+                 f"native: vs 'standard'; scale: vs std_even at the same scale; stab: vs std_even at the same stability margin")
+    if len(P):
+        rep.say("   findings: our embeddings against the standard under the same condition")
+        ours = P[P["arm"].map(meta["kind"]) != "standard"]
+        for regime in ("native", "scale", "stab"):
+            for rung in [r for r in ("L1", "L2", "L5") if r in rungs]:
+                d = ours[(ours["regime"] == regime) & (ours["rung"] == rung)]
+                if len(d):
+                    rep.say(f"     {regime:<6} {rung}: better in {int(d['better'].sum())} of {int(d['cells'].sum())} (arm x instance) cells, "
+                            f"worse in {int(d['worse'].sum())}, median change {d['median_change'].median():+.1f} points")
+
+    # 5. where the reads of the full emulator go
+    L5 = R[R["rung"] == "L5"]
+    if len(L5):
+        funnel = L5.groupby(["instance", "arm"]).agg(
+            intact=("raw_intact_pct", "mean"), feas_intact=("raw_feasible_pct_intact", "mean"), good10=("raw_good10_pct", "mean"),
+            opt=("raw_opt_pct", "mean"), hit_best=("raw_hit_best_pct", "mean"), hit_top5=("raw_hit_top5_pct", "mean"),
+            hit_inf=("raw_hit_inf_pct", "mean"), lying=("raw_lying_pct", "mean"), unique=("raw_n_unique", "mean"),
+            after_good10=("both_good10_pct", "mean"), after_opt=("both_opt_pct", "mean"), after_hit_best=("both_hit_best_pct", "mean")).reset_index()
+        rep.table(_sorted(funnel, arm_order), "5. The full emulator (L5), where the reads go. intact = reads with no broken chain, feas_intact = feasible "
+                                              "rate among those; opt = feasible reads no costlier than the SA reference; hit_best / hit_top5 / hit_inf = "
+                                              "reads that ARE the logical best state / one of the 5 best feasible states / the lowest infeasible state; "
+                                              "lying = infeasible reads below the reference energy; unique = distinct states (a collapse onto a few "
+                                              "states shows as a small number); after_* = the same after both descents")
+
+    # 6. the reference states one by one
+    if len(C):
+        ours = [k for k in A["kind"].unique() if k != "standard"]
+        names = ["standard"]
+        if ours:
+            names += [f"{ours[0]}_level@f{prof['bench_f']:g}"] + [f"{ours[0]}_oracle@t{t:g}" for t in prof["bench_taus"]]
+        cards = _sorted(C[C["arm"].isin(names)], arm_order)
+        cols = ["instance", "arm", "state", "logical_gap", "programmed_gap", "rank_logical", "rank_programmed", "n_unstable_chains", "worst_margin"]
+        rep.table(cards[[c for c in cols if c in cards]], "6. The reference states one by one (standard, and the first of our embeddings natively and at each "
+                                                           "stability target). gaps = energy above the best state in problem units (logical model, programmed "
+                                                           "model with intact chains); rank_* = the rank each model gives the state among these; "
+                                                           "n_unstable_chains = chains that break at this state; worst_margin < 0: the chains lose")
+
+    rep.say("\nReading guide:\n"
+            "  * L1 against L1: the quality of the landscape each embedding programs, whatever the chains do. If ours is better here and worse at L3, the\n"
+            "    loss is the chains (stability), which is the 'if chains did not break we would win' test.\n"
+            "  * the stab regime gives every arm the same safety margin, so what differs is the scale the arm keeps: scale_vs_std / eff_vs_std in table 1, and the\n"
+            "    L4 / L5 columns of table 2. An arm that wins there has the better resolution at equal stability; one that loses has paid for compression in chains.\n"
+            "  * the scale regime gives every arm the same resolution; what differs is the stability that remains (needed_fraction, intact).\n"
+            "  * the controls: std_even at x0.33 of the standard's scale must lose through resolution (a lower L4 than at x1); the standard at x1 with\n"
+            "    maximal chains is the best the standard embedding can do, and it must equal std_even@f2 when both program the same model.\n"
+            "  * L2 is only a rough guide: it samples one logical spin made of summed pieces, whose energy scale is larger than a physical qubit's.\n"
+            "  * hit_best and the state cards say where the reads go: a model that is stable and faithful but whose reads miss the best state is a sampler\n"
+            "    (dynamics) problem; a best state with n_unstable_chains > 0 can never be the physical minimum.")
+
+    # 7. checks on the data
+    rep.say("\n7. Checks on the collected data")
+    results = []
+
+    def check(name, cond, detail=""):
+        results.append(bool(cond))
+        rep.say(f"[{'PASS' if cond else 'FAIL'}] {name}" + (f"   ({detail})" if detail else ""))
+
+    per_inst = R.groupby("instance").size()
+    expect = (R.groupby("instance")["arm"].nunique() * len(prof["bench_rungs"]) * prof["seeds"]).reindex(per_inst.index)
+    check("every instance has all its runs (arms x rungs x seeds)", bool((per_inst == expect).all()), f"{int((per_inst != expect).sum())} incomplete")
+    pct = [c for c in R.columns if c.endswith("_pct") and "excess" not in c and "gap" not in c and c.split("_")[0] in ("raw", "both")]
+    check("percentages are percentages: every *_pct column of the reads lies in [0, 100]",
+          bool(all(R[c].dropna().between(-1e-9, 100 + 1e-9).all() for c in pct)), f"{len(pct)} columns")
+    chain = ["raw_good2_pct", "raw_good5_pct", "raw_good10_pct", "raw_good20_pct", "raw_feasible_pct"]
+    check("nesting: opt <= good2 <= good5 <= good10 <= good20 <= feasible in every run",
+          bool((R["raw_opt_pct"] <= R["raw_good2_pct"] + 1e-9).all() and all((R[a] <= R[b] + 1e-9).all() for a, b in zip(chain[:-1], chain[1:]))))
+    check("the embedded model has exactly the logical energy differences when chains are intact (ideal_err_rel ~ 0)",
+          bool((A["ideal_err_rel"] < 1e-6).all()), f"max {A['ideal_err_rel'].max():.2e}")
+    sc = A[A["regime"] == "scale"].copy()
+    if len(sc):
+        sc["target"] = sc["arm"].str.extract(r"@x([0-9.]+)")[0].astype(float)
+        off = sc[(sc["scale_vs_std"] - sc["target"]).abs() > 1e-3 * sc["target"]]
+        check("scale regime: every arm is programmed at the scale asked for (a multiple of the standard's scale)", len(off) == 0,
+              f"{len(sc)} arms" + ("" if off.empty else "; off: " + ", ".join(f"{r.instance} {r.arm} {r.scale_vs_std:.3f}" for r in off.itertuples())))
+    orc = A[A["regime"] == "stab"].copy()
+    if len(orc):
+        orc["tau"] = orc["arm"].str.extract(r"@t([0-9.]+)")[0].astype(float)
+        check("stab regime: no chain breaks at the best reference state (the oracle strengths hold)", bool((orc["n_unstable"] == 0).all()),
+              f"{len(orc)} arms, unstable chains in total {int(orc['n_unstable'].sum())}")
+        check("stab regime: the bonds are stronger than the need in every chain at the best state (lam_max < 1)", bool((orc["lam_max"] < 1.0).all()),
+              f"worst lam_max {float(orc['lam_max'].max()):.3f}")
+        ratio = orc["lam_max"] / orc["tau"]
+        rep.say(f"   information: the margin designed (lam_max = tau) against the margin that survives the DAC, lam_max / tau: median {float(ratio.median()):.2f}, "
+                f"worst {float(ratio.max()):.2f} (> 1: rounding of the pieces and bonds has eaten part of the margin; large at small scales)")
+    rep.say(f"\n{sum(results)} of {len(results)} checks passed")
+    rep.save()
+    return all(results)
+
+
+# ================================================================================================ unit checks
+def _unit_checks() -> bool:
+    """Checks of the bench's own functions on hand-made cases (no emulator, seconds)."""
+    results = []
+
+    def check(name, cond):
+        results.append(bool(cond))
+        print(f"[{'PASS' if cond else 'FAIL'}] {name}")
+
+    # the regimes' strengths
+    check("margin_strengths: need / tau, never below floor * psi",
+          np.allclose(margin_strengths([0.0, 0.5, 2.0], 1.0, 0.5), [1.0, 1.0, 4.0]) and np.allclose(margin_strengths([0.0, 0.5, 2.0], 1.0, 0.5, 0.5), [0.5, 1.0, 4.0]))
+    check("scale_strength: strength * scale = the chain limit", abs(scale_strength(2.0, 0.25) * 0.25 - 2.0) < 1e-12)
+
+    # the ladder's verdict
+    check("verdict: a loss at L3 is 'chains'", verdict_from_ladder(dict(L1=60, L2=58, L3=10, L4=9, L5=8), 3.0) == "chains")
+    check("verdict: a loss between L3 and L4 is 'resolution'", verdict_from_ladder(dict(L1=60, L2=20, L3=55, L4=18, L5=17), 3.0) == "resolution")
+    check("verdict: a loss at L5 is 'noise'", verdict_from_ladder(dict(L1=50, L2=50, L3=49, L4=48, L5=10), 3.0) == "noise")
+    check("verdict: no loss is 'ok', no success anywhere is 'dynamics', a missing rung is 'incomplete'",
+          verdict_from_ladder(dict(L1=50, L2=50, L3=50, L4=49, L5=49), 3.0) == "ok" and verdict_from_ladder(dict(L1=1, L2=1, L3=1, L4=1, L5=1), 3.0) == "dynamics"
+          and verdict_from_ladder(dict(L1=50, L2=50, L3=50, L4=49, L5=float("nan")), 3.0) == "incomplete")
+
+    # the arms
+    _, prof = make_profile(False, {})
+    arms = bench_arms({"standard": None, "pipeline_s3": None}, prof)
+    names = [a.name for a in arms]
+    check("bench arms: 4 native + 4 scale (incl. the control) + 6 stab = 14, all names and keys distinct per embedding",
+          len(arms) == 14 and len(set(names)) == 14 and len({(a.kind, a.key) for a in arms}) == 14)
+    check("bench arms: every arm has a reference arm of its regime that exists",
+          all(reference_arm(a) in names for a in arms))
+
+    # a chain of two qubits (a) and one qubit (b): h = (0.5, 0.1, 0), problem coupler q0-q2 = 0.2, chain coupler q0-q1 = -bond
+    def model(bond):
+        ar = IsingArrays(labels=[0, 1, 2], h=np.array([0.5, 0.1, 0.0]), rows=np.array([0, 0]), cols=np.array([1, 2]), J=np.array([-bond, 0.2]))
+        own = np.array([0, 0, 1])
+        return ProgrammedModel(None, ["a", "b"], own, ar, ar, 1.0, own[ar.rows] == own[ar.cols], 2.0), ar
+
+    st = StateSet(["a", "b"], np.array([[1, -1]], dtype=np.int8), np.array([0.0]), np.array([True]), np.array(["best"]))
+    strong, _ = model(1.0)
+    weak, _ = model(0.1)
+    sa, sb = chain_stability(strong, st, vectors=True), chain_stability(weak, st, vectors=True)
+    # flipping q0 alone gains 2 * s0 * (h0 + J02 * s2) = 2 * (0.5 - 0.2) = 0.6 and cuts one bond (2 * bond): need = 0.3; flipping q1: 0.1
+    check("chain need by hand: 0.3, independent of the bond strength", abs(sa["need_vec"][0] - 0.3) < 1e-9 and abs(sb["need_vec"][0] - 0.3) < 1e-9)
+    check("chain stability by hand: bond 1.0 holds, bond 0.1 breaks", sa["n_unstable"] == 0 and sb["n_unstable"] == 1 and sa["chain_vars"] == [0])
+
+    # the logical model that intact chains present: field 0.5 + 0.1, coupling 0.2
+    eff = effective_logical(strong.ideal, strong)
+    check("effective logical model by hand: h = (0.6, 0), one coupling 0.2 between a and b",
+          np.allclose(eff.h, [0.6, 0.0]) and eff.J.shape == (1,) and abs(eff.J[0] - 0.2) < 1e-12)
+
+    # where the reads land
+    states = StateSet(["a", "b"], np.array([[1, 1], [1, -1], [-1, -1]], dtype=np.int8), np.zeros(3), np.array([True, True, False]),
+                      np.array(["best", "top", "infeasible"]))
+    ss = dimod.SampleSet.from_samples([{"a": 1, "b": 1}, {"a": 1, "b": 0}, {"a": 0, "b": 0}, {"a": 0, "b": 1}], energy=[0, 0, 0, 0],
+                                       vartype="BINARY", num_occurrences=[5, 3, 1, 1])
+    hit = hits_on_states(ss, states, "raw")
+    check("reads on the reference states by hand: best 50 %, best or top 80 %, lowest infeasible 10 %",
+          abs(hit["raw_hit_best_pct"] - 50.0) < 1e-9 and abs(hit["raw_hit_top5_pct"] - 80.0) < 1e-9 and abs(hit["raw_hit_inf_pct"] - 10.0) < 1e-9)
+    print(f"\n{sum(results)} of {len(results)} unit checks passed")
+    return all(results)
+
+
 # =========================================================================================== run_checks
-def run_checks(full: bool = False, run_main: bool = True, run_diagnostics_: bool = False, resume: bool = True,
-               report_main: bool = True, report_diagnostics: bool = False, diag_sampling: bool = True, **overrides) -> None:
-    """Everything this file can do, each part switched by a True / False argument.
+def run_checks(full: bool = False, run_main: bool = False, run_diagnostics_: bool = False, resume: bool = True,
+               report_main: bool = False, report_diagnostics: bool = False, diag_sampling: bool = True,
+               run_bench: bool = False, report_bench: bool = False, unit_checks: bool = False, **overrides) -> None:
+    """Everything this file can do, each part switched by a True / False argument (all are off unless you switch them on).
 
     full                 False: the quick profile (one small instance, minutes). True: the full grid (hours).
-    run_main             run the emulator grid (arms x samplers x DAC bits x seeds); appends to out/<profile>/rows.jsonl
-    run_diagnostics_     run the diagnostics (fidelity, chain stability, temperature, sweeps, logical-only scale);
+    unit_checks          the bench's own functions on hand-made cases (no emulator, seconds)
+    run_bench            the bench: frozen embeddings, three regimes, the ladder L1..L5, the reference states
+                         (appends to out/<profile>/bench_rows.jsonl; embeddings are read from / saved to embeddings.jsonl)
+    report_bench         print and save the bench report (out/<profile>/bench_report.txt) from the saved files
+    run_main             run the earlier emulator grid (arms x samplers x DAC bits x seeds); appends to out/<profile>/rows.jsonl
+    run_diagnostics_     run the earlier diagnostics (fidelity, chain stability, temperature, sweeps, logical-only scale);
                          they study the embeddings saved by the main run, so run_main must have been run for this profile
-    resume               True: skip instances the main run already finished. False: delete the earlier main-run results
-                         first (needed once after the metric columns change)
-    diag_sampling        False: the diagnostics skip the tests that run the sampler (temperature, sweeps, logical-only) and
-                         do only the fast ones (fidelity, chain stability, f and alpha sweeps)
-    report_main          print and save the main report (tables and checks) from the saved files
+    resume               True: skip instances that are already finished (main run and bench). False: delete the earlier results of
+                         the parts that are run (needed after the arms or the metric columns change); saved embeddings are kept
+    diag_sampling        False: the diagnostics skip the tests that run the sampler (temperature, sweeps, logical-only)
+    report_main          print and save the main report from the saved files
     report_diagnostics   print and save the diagnostics report from the saved files
-    overrides            any profile key, e.g. run_checks(seeds=5, cases=("case5", "case9"), samplers=("sa", "svmc"))"""
+    overrides            any profile key, e.g. run_checks(seeds=5, cases=("case5", "case14"), bench_taus=(0.5,))"""
     profile, prof = make_profile(full, overrides)
     out = HERE / "out" / profile
+    if unit_checks:
+        _unit_checks()
+    if run_bench:
+        execute_bench(profile, prof, out, resume)
+    if report_bench:
+        bench_report(out, prof)
     if run_main:
         run(profile, prof, out, resume)
     if run_diagnostics_:
@@ -1303,16 +1883,17 @@ def run_checks(full: bool = False, run_main: bool = True, run_diagnostics_: bool
 
 
 if __name__ == "__main__":
-    # The same overrides must be given to the main run and to the diagnostics (they read the main run's embeddings and arms).
-    SETTINGS = dict(f_values=(1.0, 2.0), num_reads=500, seeds=3)
+    # The earlier embeddings of the full run (case5) are reused as they are; case14's are built once by the bench and saved.
+    SETTINGS = dict(seeds=4, num_reads=1000)
 
-    # STEP 1 (quick): the main grid on one small instance, then its report. resume=False because the arms and columns changed.
-    #run_checks(full=False, run_main=True, resume=False, report_main=True, run_diagnostics_=False, report_diagnostics=False, **SETTINGS)
+    # STEP 0: unit checks of the new functions (seconds, no emulator).
+    #run_checks(unit_checks=True)
 
-    # STEP 2 (quick): the diagnostics on the embeddings step 1 saved. Switch step 1 off and this on
-    # (diag_sampling=False runs only the fast sampler-free tests, a good first look):
-    # run_checks(full=False, run_main=False, report_main=False, run_diagnostics_=True, report_diagnostics=True, diag_sampling=True, **SETTINGS)
+    # STEP 1 (quick, minutes): the bench on the small quick instance. resume=False: start the bench files from scratch.
+    run_checks(full=False, run_bench=True, resume=False, report_bench=True, **SETTINGS)
 
-    # STEP 3 (long, only when both quick steps look right):
-    #run_checks(full=True, run_main=True, resume=True, report_main=True, f_values=(2.0,), alphas=(0.5, 1.0), cases=("case5",))
-    run_checks(full=True, run_main=False, report_main=False, run_diagnostics_=True, report_diagnostics=True, diag_sampling=False, f_values=(2.0,), alphas=(0.5, 1.0), cases=("case5",))
+    # STEP 2 (long): the bench on case5 and case14, all four instances each. Switch STEP 1 off and this on.
+    # run_checks(full=True, run_bench=True, resume=True, report_bench=True, cases=("case5", "case14"), **SETTINGS)
+
+    # Afterwards the report alone can be rebuilt at any time from the saved files:
+    # run_checks(full=True, report_bench=True, cases=("case5", "case14"), **SETTINGS)
