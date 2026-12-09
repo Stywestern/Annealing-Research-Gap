@@ -61,7 +61,7 @@ import copy
 import json
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import dimod
@@ -97,7 +97,7 @@ except ImportError:                                      # run as a script
 PROFILES = {
     "quick": {
         "cases": ("case5",), "formulations": ("dc_ptdf",), "encodings": ("radix",), "mw_precisions": (10.0,),
-        "samplers": ("sa",), "dac_bits": (8,), "f_values": (1.0,), "seeds": 2,
+        "samplers": ("sa",), "dac_bits": (5,), "f_values": (1.0,), "seeds": 2,
         "num_reads": 200, "num_sweeps": 1000, "reads_per_programming": 100,
         "methods": ("pipeline",), "slacks": (3,), "embed_time": 15.0, "embed_seeds": 1, "embed_workers": 1,
         "n_pool": 6, "clique_variants": 1, "region": 800,
@@ -140,6 +140,76 @@ def make_profile(full: bool, overrides: dict) -> tuple:
         raise ValueError(f"unknown profile keys {unknown}; keys: {sorted(prof)}")
     prof.update(overrides)
     return name, prof
+
+
+SETTING_HELP = {
+    # the instances
+    "cases": "pandapower test networks to run (case5, case9, case14)",
+    "formulations": "QUBO formulation of the OPF (dc_ptdf)",
+    "encodings": "how a generator output is encoded in binary variables: radix or bounded",
+    "mw_precisions": "MW per least significant bit of the encoding: 10 = coarse, fewer variables; 5 = finer, more variables",
+    # the emulator
+    "samplers": "emulator sampler(s): sa (simulated annealing). The bench and the diagnostics use the first one",
+    "dac_bits": "DAC bits of the control hardware. The main run loops over all of them; the BENCH AND THE DIAGNOSTICS USE THE FIRST ONE ONLY",
+    "f_values": "main run: native chain strength = f * psi for the range-aware arms (the bench uses bench_f instead)",
+    "seeds": "emulator seeds per arm (paired: every arm gets the same seeds)",
+    "num_reads": "reads per run",
+    "num_sweeps": "sweeps of the emulator's annealing sampler",
+    "reads_per_programming": "reads between two reprogrammings of the (noisy) control values",
+    "ice_sigma_h": "control-noise sigma on the fields, relative to the range (0.01 = 1 %)",
+    "ice_sigma_j": "control-noise sigma on the couplers, relative to the range",
+    "relative_chain_multiplier": "chain strength rule of the STANDARD arm (uniform torque compensation x this factor)",
+    # our embeddings
+    "methods": "range-aware embedding methods: stage1 (first stage only) and/or pipeline (all stages)",
+    "slacks": "extra qubits our embedding may use over the standard one (3: three more qubits, 8: eight more)",
+    "embed_time": "seconds the embedding search may run per embedding (time-limited, hence not reproducible: freeze embeddings with the bench)",
+    "embed_seeds": "random seeds of the embedding search",
+    "embed_workers": "parallel workers of the embedding search",
+    "n_pool": "size of the candidate pool of the embedding search",
+    "clique_variants": "number of clique-based starting embeddings the search starts from",
+    "region": "size of the hardware region (in qubits) the search works in",
+    # the standard embedding and the reference
+    "std_methods": "standard embedding methods; the best of them is 'standard'",
+    "std_seeds": "seeds of the standard embedding search",
+    "std_timeout": "seconds allowed for the standard embedding search",
+    "sa_reads": "reads of the classical SA that gives the reference cost and reference states",
+    "sa_sweeps": "sweeps of that classical SA",
+    "max_logical": "instances with more logical variables than this are skipped",
+    "zephyr_m": "Zephyr grid size m of the emulated hardware",
+    "zephyr_t": "Zephyr tile parameter t of the emulated hardware",
+    "good_tol_pct": "the cost tolerance of the 'good' read (2 = within 2 % of the cheapest feasible SA cost); good5 / good10 / good20 are always reported too",
+    # the earlier diagnostics
+    "alphas": "main run: factors on the a-priori chain need for the 'bound' arms (the bench ignores them)",
+    "diag_alphas": "diagnostics: factors on the a-priori chain need",
+    "diag_f_values": "diagnostics: chain strength factors f to sweep",
+    "diag_topk": "diagnostics: number of best feasible states tested",
+    "diag_random": "diagnostics: number of random states tested",
+    "diag_temp_mults": "diagnostics: multiples of the emulator's temperature to sample at",
+    "diag_sweeps": "diagnostics: sweep counts to sample at",
+    "diag_logical_mults": "diagnostics: scale multiples of the logical-only test",
+    "diag_seeds": "diagnostics: seeds of the sampling tests",
+    # the bench
+    "bench_f": "bench: chain strength factor f of the native arms (2 = the chain at the device maximum)",
+    "bench_taus": "bench: iso-stability targets tau; every chain gets a strength = its need / tau (0.7: 30 % spare, 0.3: three times the need). One arm set per tau",
+    "bench_scale_mults": "bench: scale regime; arms programmed at this multiple of the standard's scale with every chain at the device maximum",
+    "bench_control_mults": "bench: the control, the standard at this (smaller) multiple of its own scale; it must lose through resolution",
+    "bench_floor": "bench: the smallest iso-stability strength, as a multiple of psi",
+    "bench_rungs": "bench: the ladder rungs to run, from L1 (chains intact, ideal) to L5 (full emulator); the verdicts need all five",
+    "bench_metric": "bench: the success metric of the report (good10_pct, good_pct, good5_pct, good20_pct, feasible_pct or opt_pct)",
+    "bench_drop_pts": "bench: the smallest loss between rungs (percentage points) that a verdict names as the cause",
+    "bench_cards": "bench: how many of the next-best feasible states get a state card",
+}
+
+
+def show_settings(full: bool, overrides: dict) -> None:
+    """Prints every setting that can be passed to run_checks as a keyword: its value in this run (* = set by you), the value
+    in the other profile, and what it does."""
+    name, prof = make_profile(full, overrides)
+    other_name = "quick" if full else "full"
+    print(f"settings of the {name} profile  (* = overridden by you; in brackets the {other_name} profile's value)")
+    for key in PROFILES[name]:
+        print(f" {'*' if key in overrides else ' '} {key:<26} = {prof[key]!r:<36} [{PROFILES[other_name][key]!r}]")
+        print(f"       {SETTING_HELP.get(key, '')}")
 
 
 # ================================================================================================== helpers
@@ -359,6 +429,7 @@ class Context:
     schedule: object
     embedder: object
     ratios: object
+    builders: dict = field(default_factory=dict)       # {Arm.variant: f(spin bqm, embedding, adjacency, strength) -> embedded spin bqm}
 
 
 def make_context(prof: dict) -> Context:
@@ -490,6 +561,7 @@ class Arm:
     alpha: float | None = None         # rule "bound": the factor on the a-priori need
     tau: float | None = None           # rule "oracle": the target needed fraction (0.7: every chain has a margin of 1 / 0.7)
     mult: float | None = None          # rule "scale": the scale as a multiple of the standard arm's own scale
+    variant: str = ""                  # not "": the pieces come from ctx.builders[variant] (r6_resplit's re-splitting), not from the level split
 
     @property
     def key(self) -> tuple:
@@ -498,7 +570,8 @@ class Arm:
             return (self.split, self.f)
         if self.rule == "bound":
             return (self.split, "bound", self.alpha)
-        return (self.split, self.rule, self.tau if self.rule == "oracle" else self.mult)
+        key = (self.split, self.rule, self.tau if self.rule == "oracle" else self.mult)
+        return key + (self.variant,) if self.variant else key
 
     @property
     def placement(self) -> str:
@@ -528,17 +601,43 @@ class swapped_embed_bqm:
 
     def __init__(self, module, ratios, split, placement="load"):
         self.module, self.ratios, self.split, self.placement = module, ratios, split, placement
+        self.calls = 0                                             # how often the emulator really called the swapped function
 
     def __enter__(self):
         self.original = self.module.embed_bqm
-        ratios, split, placement = self.ratios, self.split, self.placement
+        ratios, split, placement, owner = self.ratios, self.split, self.placement, self
 
         def patched(logical_bqm, embedding, target_adjacency, chain_strength=None, **kwargs):
+            owner.calls += 1
             if not isinstance(chain_strength, (int, float, dict)):
                 raise TypeError("the range-aware arms pass an explicit chain strength (a number, or a dict per chain)")
             strength = dict(chain_strength) if isinstance(chain_strength, dict) else float(chain_strength)
             return range_aware_embed_bqm(logical_bqm, embedding, target_adjacency, strength, ratios=ratios, split=split,
                                          placement=placement)
+
+        self.module.embed_bqm = patched
+        return self
+
+    def __exit__(self, *exc):
+        self.module.embed_bqm = self.original
+
+
+class swapped_embed_function:
+    """Context manager: inside it the emulator's embed_bqm is builder(spin bqm, embedding, adjacency, chain strength), a function
+    of the arm's own (the pieces come from ctx.builders[arm.variant]). The strength is a number or {variable: strength}."""
+
+    def __init__(self, module, builder):
+        self.module, self.builder = module, builder
+        self.calls = 0                                             # how often the emulator really called the swapped function
+
+    def __enter__(self):
+        self.original = self.module.embed_bqm
+        builder, owner = self.builder, self
+
+        def patched(logical_bqm, embedding, target_adjacency, chain_strength=None, **kwargs):
+            owner.calls += 1
+            strength = dict(chain_strength) if isinstance(chain_strength, dict) else float(chain_strength)
+            return builder(logical_bqm, embedding, target_adjacency, strength)
 
         self.module.embed_bqm = patched
         return self
@@ -581,8 +680,11 @@ def run_one(ctx: Context, inst: Instance, kinds: dict, arm: Arm, sampler: str, d
         prog = kind["programs"][arm.key]
         per_chain = arm.rule in ("bound", "oracle")                     # one strength per chain; the others use one number
         call.update(chain_strength=dict(prog["chain_strengths"]) if per_chain else float(prog["chain_strength"]))
-        with swapped_embed_bqm(s5, ctx.ratios, arm.split, arm.placement):
+        patch = swapped_embed_function(s5, ctx.builders[arm.variant]) if arm.variant else swapped_embed_bqm(s5, ctx.ratios, arm.split, arm.placement)
+        with patch:
             result = qpu.sample(**call)
+        if patch.calls == 0:                                       # the emulator did not use what we gave it: nothing below would mean anything
+            raise RuntimeError(f"arm {arm.name}: the emulator never called the swapped embed_bqm, so the arm's embedding was not used")
     run_s = time.time() - t0
     info = result.info
     m = info["mapping"]
@@ -898,7 +1000,10 @@ def programmed_model(ctx: Context, inst: Instance, kinds: dict, arm: Arm, dac: i
         else:                                                      # the strengths the arm's program holds (a number or one per chain)
             prog = kinds[arm.kind]["programs"][arm.key]
             strength = dict(prog["chain_strengths"]) if arm.rule == "oracle" else float(prog["chain_strength"])
-        embedded = range_aware_embed_bqm(spin, emb, ctx.hw.graph, strength, ratios=ctx.ratios, split=arm.split, placement=placement)
+        if arm.variant:                                            # pieces re-split by the arm's own builder
+            embedded = ctx.builders[arm.variant](spin, emb, ctx.hw.graph, strength)
+        else:
+            embedded = range_aware_embed_bqm(spin, emb, ctx.hw.graph, strength, ratios=ctx.ratios, split=arm.split, placement=placement)
 
     ideal = IsingArrays.from_bqm(embedded)
     variables = list(spin.variables)
@@ -1499,7 +1604,7 @@ def logical_rung(ctx: Context, inst: Instance, arm: Arm, pm: ProgrammedModel, st
 
     q = decode_quality(inst.formulator, inst.net, ss, inst.ref_cost, inst.c_ref, inst.e_ref, prof["good_tol_pct"])
     row = {"instance": inst.key, "case": inst.case, "encoding": inst.encoding, "mw_precision": inst.mw_precision, "sampler": sampler,
-           "dac_bits": None, "seed": seed, "arm": arm.name, "kind": arm.kind, "scale_factor": pm.factor, "n_reads": prof["num_reads"]}
+           "dac_bits": None if rung == "L1" else prof["dac_bits"][0], "seed": seed, "arm": arm.name, "kind": arm.kind, "scale_factor": pm.factor, "n_reads": prof["num_reads"]}
     for k in STAGE_METRICS:
         row[f"raw_{k}"] = q.get(k)
     row.update(hits_on_states(ss, st, "raw"))
@@ -1656,6 +1761,9 @@ def bench_report(out: Path, prof: dict) -> bool:
     meta = R.drop_duplicates("arm").set_index("arm")[["regime", "ref_arm", "kind"]]
     rep.say(f"=== bench report: {R['instance'].nunique()} instances, {len(arm_order)} arms, rungs {rungs}, {len(R)} runs; "
             f"the success metric is {metric_name} of the RAW reads (chain-resolved, before any descent) ===")
+    used_bits = sorted({int(b) for b in R["dac_bits"].dropna()}) if "dac_bits" in R else []
+    rep.say(f"   run settings: DAC bits {used_bits or 'none'} (rungs L2, L4, L5), {int(R['n_reads'].max())} reads per run, "
+            f"{R['seed'].nunique()} seeds, the embeddings frozen in embeddings.jsonl")
     for r in rungs:
         rep.say(f"   {r}: {RUNG_TEXT[r]}")
 
@@ -1761,6 +1869,10 @@ def bench_report(out: Path, prof: dict) -> bool:
           bool((R["raw_opt_pct"] <= R["raw_good2_pct"] + 1e-9).all() and all((R[a] <= R[b] + 1e-9).all() for a, b in zip(chain[:-1], chain[1:]))))
     check("the embedded model has exactly the logical energy differences when chains are intact (ideal_err_rel ~ 0)",
           bool((A["ideal_err_rel"] < 1e-6).all()), f"max {A['ideal_err_rel'].max():.2e}")
+    emu = R[R["rung"].isin(["L3", "L4", "L5"])][["instance", "arm", "scale_factor"]].merge(A[["instance", "arm", "scale"]], on=["instance", "arm"])
+    rel = (emu["scale_factor"] - emu["scale"]).abs() / emu["scale"]
+    check("what we program is what the emulator uses: its reported scale factor equals that of the model we computed, in every L3-L5 run",
+          len(emu) > 0 and bool((rel < 1e-9).all()), f"{len(emu)} runs, largest relative difference {float(rel.max()) if len(emu) else float('nan'):.1e}")
     sc = A[A["regime"] == "scale"].copy()
     if len(sc):
         sc["target"] = sc["arm"].str.extract(r"@x([0-9.]+)")[0].astype(float)
@@ -1803,6 +1915,10 @@ def _unit_checks() -> bool:
     check("verdict: no loss is 'ok', no success anywhere is 'dynamics', a missing rung is 'incomplete'",
           verdict_from_ladder(dict(L1=50, L2=50, L3=50, L4=49, L5=49), 3.0) == "ok" and verdict_from_ladder(dict(L1=1, L2=1, L3=1, L4=1, L5=1), 3.0) == "dynamics"
           and verdict_from_ladder(dict(L1=50, L2=50, L3=50, L4=49, L5=float("nan")), 3.0) == "incomplete")
+
+    # the settings
+    check("settings: every profile key is documented in SETTING_HELP and both profiles have the same keys",
+          set(PROFILES["quick"]) == set(PROFILES["full"]) == set(SETTING_HELP))
 
     # the arms
     _, prof = make_profile(False, {})
@@ -1883,17 +1999,47 @@ def run_checks(full: bool = False, run_main: bool = False, run_diagnostics_: boo
 
 
 if __name__ == "__main__":
-    # The earlier embeddings of the full run (case5) are reused as they are; case14's are built once by the bench and saved.
-    SETTINGS = dict(seeds=4, num_reads=1000)
+    # ---- 1. WHICH PROFILE ----------------------------------------------------------------------------------------------
+    # False: quick (one small instance, minutes); True: full (hours). Results and the frozen embeddings live in out/<profile>/,
+    # so keep the same profile (and keep resume=True after the first run) to keep the embeddings frozen.
+    FULL = False
 
-    # STEP 0: unit checks of the new functions (seconds, no emulator).
-    #run_checks(unit_checks=True)
+    # ---- 2. WHAT TO DO (each True / False) -----------------------------------------------------------------------------
+    STEPS = dict(
+        unit_checks=False,          # the bench's own functions on hand-made cases (seconds)
+        run_bench=True,             # the controlled bench: regimes x ladder L1..L5 x reference states
+        report_bench=True,          # print and save the bench report from the saved files
+        run_main=False,             # the earlier emulator grid (arms x samplers x DAC bits x seeds)
+        report_main=False,          # its report
+        run_diagnostics_=False,     # the earlier diagnostics (needs run_main done once for this profile)
+        report_diagnostics=False,   # their report
+        diag_sampling=True,         # diagnostics: False skips the tests that run the sampler
+        resume=False,               # False: start the parts that run from scratch (embeddings are kept); True: continue / skip finished
+    )
 
-    # STEP 1 (quick, minutes): the bench on the small quick instance. resume=False: start the bench files from scratch.
-    run_checks(full=False, run_bench=True, resume=False, report_bench=True, **SETTINGS)
+    # ---- 3. SETTINGS: every profile key; uncomment a line to change it. Values shown = the quick profile's ----------------
+    SETTINGS = dict(
+        # emulator
+        seeds=4, num_reads=1000, dac_bits=(5,),             # <- active (the bench uses the FIRST dac_bits entry only)
+        # num_sweeps=1000, reads_per_programming=100, ice_sigma_h=0.01, ice_sigma_j=0.01, samplers=("sa",),
+        # instances
+        # cases=("case5",), formulations=("dc_ptdf",), encodings=("radix",), mw_precisions=(10.0,),
+        # bench
+        # bench_f=2.0, bench_taus=(0.7, 0.3), bench_scale_mults=(1.0,), bench_control_mults=(0.33,), bench_floor=1.0,
+        # bench_rungs=("L1", "L2", "L3", "L4", "L5"), bench_metric="good10_pct", bench_drop_pts=3.0, bench_cards=5,
+        # reference and read quality
+        # sa_reads=200, sa_sweeps=5000, good_tol_pct=2.0, max_logical=400,
+        # embeddings (only matter when they are built, i.e. the first run of a profile)
+        # methods=("pipeline",), slacks=(3,), embed_time=15.0, embed_seeds=1, embed_workers=1, n_pool=6, clique_variants=1, region=800,
+        # std_methods=("clique", "minorminer"), std_seeds=(0, 1, 2), std_timeout=60.0, relative_chain_multiplier=1.0,
+        # hardware
+        # zephyr_m=12, zephyr_t=4,
+        # earlier main run and diagnostics
+        # f_values=(1.0,), alphas=(0.5, 1.0), diag_alphas=(0.25, 0.35, 0.5, 0.7, 1.0), diag_f_values=(1.0, 1.5, 2.0),
+        # diag_topk=40, diag_random=60, diag_temp_mults=(0.25, 1.0, 4.0), diag_sweeps=(1000, 8000),
+        # diag_logical_mults=(0.25, 0.5, 1.0, 2.0, 4.0), diag_seeds=2,
+    )
 
-    # STEP 2 (long): the bench on case5 and case14, all four instances each. Switch STEP 1 off and this on.
-    # run_checks(full=True, run_bench=True, resume=True, report_bench=True, cases=("case5", "case14"), **SETTINGS)
-
-    # Afterwards the report alone can be rebuilt at any time from the saved files:
-    # run_checks(full=True, report_bench=True, cases=("case5", "case14"), **SETTINGS)
+    show_settings(FULL, SETTINGS)       # prints every key, its value now, the other profile's value, and what it does
+    print()
+    run_checks(full=FULL, **STEPS, **SETTINGS)

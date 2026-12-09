@@ -179,6 +179,7 @@ class EmulatedQPU:
 
         self.seed = seed
         self.rng = np.random.default_rng(seed)
+        
         self._created = _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")
         self._runs = 0
 
@@ -216,12 +217,24 @@ class EmulatedQPU:
         return dimod.SampleSet.from_samples((samples, ideal.labels), energy=embedded.energies((samples, ideal.labels)),
                                             vartype=dimod.SPIN)
 
-    def _resolve_chains(self, target, embedding, logical_spin, method_name):
-        method = self._chain_break_method(method_name, logical_spin, embedding)
-        seed = int(self.rng.integers(2 ** 31 - 1))
+    def _resolve_chains(self, target, embedding, logical_spin, method_name, *, rng=None,):
+        method = self._chain_break_method(
+            method_name, logical_spin, embedding
+        )
+
+        if rng is None:
+            rng = self.rng
+
+        seed = int(rng.integers(2 ** 31 - 1))
+
         with _seeded_global_rngs(seed):
-            return unembed_sampleset(target, embedding, logical_spin, chain_break_method=method,
-                                     chain_break_fraction=True)
+            return unembed_sampleset(
+                target,
+                embedding,
+                logical_spin,
+                chain_break_method=method,
+                chain_break_fraction=True,
+            )
 
     def _descend_logical(self, ss: dimod.SampleSet, spin_bqm: dimod.BinaryQuadraticModel):
         """Logical-level descent with THIS emulator's engine. Same bookkeeping as s4_postprocess.descend_sampleset
@@ -349,7 +362,19 @@ class EmulatedQPU:
         bad_q = [q for ch in embedding.values() for q in ch if q not in self.hw.graph]
         if bad_q:
             raise ValueError(f"embedding uses qubits that are not in the hardware graph: {bad_q[:5]}")
+        
         rng_state_before = copy.deepcopy(self.rng.bit_generator.state)
+        run_entropy = self.rng.integers(0, 2**32, size=4, dtype=np.uint32).tolist()
+
+        run_sequence = np.random.SeedSequence(run_entropy)
+
+        (gauge_sequence, ice_sequence, sampler_sequence, decode_raw_sequence, decode_phys_sequence) = run_sequence.spawn(5)
+
+        gauge_rng = np.random.default_rng(gauge_sequence)
+        ice_rng = np.random.default_rng(ice_sequence)
+        sampler_rng = np.random.default_rng(sampler_sequence)
+        decode_raw_rng = np.random.default_rng(decode_raw_sequence)
+        decode_phys_rng = np.random.default_rng(decode_phys_sequence)
 
         # ---------------- chain strength
         raw_cs = None                                  # uncapped uniform-torque-compensation value, if computed
@@ -364,9 +389,29 @@ class EmulatedQPU:
         # ---------------- 1) embed: ONE Hamiltonian from here on (sampled, post-processed and scored)
         embedded = embed_bqm(logical_spin, embedding, self.hw.graph, chain_strength=chain_strength)
         ideal = IsingArrays.from_bqm(embedded)
-        qubit_to_var = {q: v for v, chain in embedding.items() for q in chain}
-        owner = np.array([qubit_to_var[lbl] for lbl in ideal.labels], dtype=object)
-        is_chain = owner[ideal.rows] == owner[ideal.cols]      # same chain <=> chain coupler (exactly)
+        logical_variables = list(logical_spin.variables)
+
+        var_index = {
+            v: i for i, v in enumerate(logical_variables)
+        }
+
+        qubit_to_owner = {}
+
+        for v in logical_variables:
+            for q in embedding[v]:
+                if q in qubit_to_owner:
+                    raise ValueError(
+                        f"Physical qubit {q!r} appears in multiple "
+                        "chains or more than once in a chain"
+                    )
+                qubit_to_owner[q] = var_index[v]
+
+        owner = np.asarray(
+            [qubit_to_owner[q] for q in ideal.labels],
+            dtype=np.int64,
+        )
+
+        is_chain = owner[ideal.rows] == owner[ideal.cols]
         lap("embed_s")
 
         # ---------------- 2) map to device: scale, quantise
@@ -395,11 +440,17 @@ class EmulatedQPU:
         batches, cycles, done = [], [], 0
         while done < num_reads:
             r = min(int(reads_per_programming), int(num_reads) - done)
-            g = random_gauge(n_spins, self.rng) if spin_reversal else None
+
+            if spin_reversal:
+                logical_gauge = random_gauge(len(logical_variables), gauge_rng)
+                g = logical_gauge[owner]
+            else:
+                g = None
             prog = apply_gauge(programmed, g) if g is not None else programmed
-            noisy = add_ice_noise(prog, self.sigma_h, self.sigma_j, self.rng, is_chain=is_chain,
-                                  sigma_j_chain=self.sigma_j_chain, systematic=self.systematic)
-            s_seed = int(self.rng.integers(2 ** 31 - 1))
+
+            noisy = add_ice_noise( prog, self.sigma_h, self.sigma_j, ice_rng, is_chain=is_chain, sigma_j_chain=self.sigma_j_chain, systematic=self.systematic)
+            s_seed = int(sampler_rng.integers(2 ** 31 - 1))
+
             if anneal_time_us is not None:
                 X = self.sampler.sample(noisy, r, seed=s_seed, anneal_time_us=anneal_time_us)
             else:
@@ -419,7 +470,7 @@ class EmulatedQPU:
 
         # ---------------- 4) stages, all from the same raw samples
         target_raw = self._target(samples, ideal, embedded)
-        logical_raw = self._resolve_chains(target_raw, embedding, logical_spin, chain_break_method)
+        logical_raw = self._resolve_chains( target_raw, embedding, logical_spin, chain_break_method, rng=decode_raw_rng)
         lap("chain_resolution_s")
 
         stages_spin = {"raw": logical_raw}
@@ -430,7 +481,7 @@ class EmulatedQPU:
             samples_phys, flips_phys, phys_info = self.pp_physical.run(ideal, samples)
             lap("physical_descent_s")
             target_phys = self._target(samples_phys, ideal, embedded)
-            logical_phys = self._resolve_chains(target_phys, embedding, logical_spin, chain_break_method)
+            logical_phys = self._resolve_chains(target_phys, embedding, logical_spin, chain_break_method, rng=decode_phys_rng )
             lap("chain_resolution_s")
             stages_spin["physical"] = logical_phys
             stage_infos["physical"] = phys_info
@@ -492,9 +543,20 @@ class EmulatedQPU:
         total = time.perf_counter() - t_run
         timing["total_s"] = total
         info["run"] = _json_safe({
-            "index": run_index, "started_utc": started, "emulator_seed": self.seed, "rng_state_before": rng_state_before,
-            "timing_s": timing, "n_programming_cycles": len(cycles), "cycles": cycles,
-            "n_physical_qubits": n_spins, "n_chain_couplers": int(is_chain.sum())})
+            "index": run_index,
+            "started_utc": started,
+            "emulator_seed": self.seed,
+            "rng_state_before": rng_state_before,
+
+            "rng_scheme": "seedsequence_v1",
+            "run_entropy": run_entropy,
+
+            "timing_s": timing,
+            "n_programming_cycles": len(cycles),
+            "cycles": cycles,
+            "n_physical_qubits": n_spins,
+            "n_chain_couplers": int(is_chain.sum()),
+        })
         self._runs = run_index
         if include_provenance:
             info["provenance"] = self.provenance()

@@ -1,0 +1,196 @@
+=== re-splitting test: case5|dc_ptdf|radix|p10, 5 DAC bits, taus (0.7, 0.5) ===
+states: 131 reference states; 'all' = 71 of them (no random ones), split at random into 35 (half_a, what lphalf sees) and 36 (half_b, unseen); 0 infeasible, 31 one-flip states
+
+A. The chain tax over all reference states (not the random ones). psi = largest piece; need_all/kappa_psi = the largest bond any chain needs at any of the states, in units of kappa*psi (<= t: no range is lost at margin 1/t); bound/kappa_psi = the same for the state-free bound (no states needed); psi_eff@t = max(psi, need/(t*kappa)) = the range that must be covered; objective_gain = psi of the standard's even split / psi (what psi_star alone promises); gain@t = the standard's even-split psi_eff / psi_eff (what is left once chains must hold); gain_vs_std_best@t = the same against the standard's own best split (lpall@1), equal footing; psi_eff_free / gain_free = with the bound instead of the real need (what a method that knows no states can promise)
+  embedding        split       psi  need_all/kappa_psi  bound/kappa_psi  objective_gain  psi_eff@t0.7  gain@t0.7  gain_vs_std_best@t0.7  psi_eff_free@t0.7  gain_free@t0.7  psi_eff@t0.5  gain@t0.5  gain_vs_std_best@t0.5  psi_eff_free@t0.5  gain_free@t0.5
+   standard         even 1.288e+05               1.181             3.34               1     2.172e+05          1                 0.5929          6.146e+05          0.3534     3.041e+05          1                 0.5446          8.605e+05          0.3534
+   standard        level 1.288e+05               1.132            3.458               1     2.083e+05      1.043                 0.6182          6.364e+05          0.3414     2.917e+05      1.043                 0.5678          8.909e+05          0.3414
+   standard      lpall@1 1.288e+05              0.6429            4.161               1     1.288e+05      1.687                      1          7.656e+05          0.2837     1.656e+05      1.836                      1          1.072e+06          0.2837
+   standard     lphalf@1 1.288e+05               1.068            5.652               1     1.966e+05      1.105                 0.6552           1.04e+06          0.2089     2.752e+05      1.105                 0.6018          1.456e+06          0.2089
+   standard    lpbound@1 1.288e+05                1.07            3.084               1     1.969e+05      1.103                 0.6542          5.675e+05          0.3828     2.756e+05      1.103                 0.6009          7.945e+05          0.3828
+   standard   lpall@1.25 1.288e+05              0.6429            4.843               1     1.288e+05      1.687                      1          8.911e+05          0.2438     1.656e+05      1.836                      1          1.248e+06          0.2438
+   standard  lphalf@1.25  1.61e+05                1.02            4.853             0.8     2.347e+05     0.9257                 0.5489          1.116e+06          0.1946     3.285e+05     0.9257                 0.5041          1.563e+06          0.1946
+   standard lpbound@1.25 1.288e+05                1.07            3.084               1     1.969e+05      1.103                 0.6542          5.675e+05          0.3828     2.756e+05      1.103                 0.6009          7.945e+05          0.3828
+   standard    lpall@1.5 1.288e+05              0.6429             4.22               1     1.288e+05      1.687                      1          7.764e+05          0.2798     1.656e+05      1.836                      1          1.087e+06          0.2798
+   standard   lphalf@1.5 1.932e+05               1.141            4.101          0.6667     3.149e+05     0.6897                  0.409          1.132e+06          0.1919     4.409e+05     0.6897                 0.3756          1.585e+06          0.1919
+   standard  lpbound@1.5 1.288e+05                1.07            3.084               1     1.969e+05      1.103                 0.6542          5.675e+05          0.3828     2.756e+05      1.103                 0.6009          7.945e+05          0.3828
+   standard      lpall@2 1.288e+05              0.6429            4.188               1     1.288e+05      1.687                      1          7.706e+05          0.2819     1.656e+05      1.836                      1          1.079e+06          0.2819
+   standard     lphalf@2 2.576e+05               1.106            3.393             0.5     4.069e+05     0.5338                 0.3165          1.249e+06           0.174     5.697e+05     0.5338                 0.2907          1.748e+06           0.174
+   standard    lpbound@2 1.288e+05                1.07            3.084               1     1.969e+05      1.103                 0.6542          5.675e+05          0.3828     2.756e+05      1.103                 0.6009          7.945e+05          0.3828
+pipeline_s3         even 3.638e+04               2.718            12.49           3.541     1.413e+05      1.538                 0.9117          6.491e+05          0.3347     1.978e+05      1.538                 0.8374          9.088e+05          0.3347
+pipeline_s3        level 3.638e+04               2.561            11.92           3.541     1.331e+05      1.632                 0.9676          6.195e+05          0.3507     1.863e+05      1.632                 0.8887          8.672e+05          0.3507
+pipeline_s3      lpall@1 3.638e+04               1.264            16.25           3.541     6.566e+04      3.308                  1.962          8.447e+05          0.2572     9.193e+04      3.308                  1.802          1.183e+06          0.2572
+pipeline_s3     lphalf@1 3.638e+04               2.298            15.21           3.541     1.194e+05      1.819                  1.078          7.906e+05          0.2747     1.672e+05      1.819                 0.9904          1.107e+06          0.2747
+pipeline_s3    lpbound@1 3.638e+04               3.325            11.07           3.541     1.728e+05      1.257                 0.7455          5.752e+05          0.3776     2.419e+05      1.257                 0.6847          8.053e+05          0.3776
+pipeline_s3   lpall@1.25 4.547e+04               1.011            13.02           2.832     6.566e+04      3.308                  1.962          8.459e+05          0.2568     9.193e+04      3.308                  1.802          1.184e+06          0.2568
+pipeline_s3  lphalf@1.25 4.547e+04               2.125            12.53           2.832      1.38e+05      1.574                 0.9331          8.143e+05          0.2668     1.932e+05      1.574                  0.857           1.14e+06          0.2668
+pipeline_s3 lpbound@1.25 4.547e+04               3.021            8.616           2.832     1.962e+05      1.107                 0.6563          5.597e+05          0.3881     2.747e+05      1.107                 0.6028          7.836e+05          0.3881
+pipeline_s3    lpall@1.5 5.457e+04              0.8423            12.73            2.36     6.566e+04      3.308                  1.962          9.927e+05          0.2188     9.193e+04      3.308                  1.802           1.39e+06          0.2188
+pipeline_s3   lphalf@1.5 5.457e+04               1.978            11.35            2.36     1.542e+05      1.409                 0.8353          8.851e+05          0.2454     2.159e+05      1.409                 0.7672          1.239e+06          0.2454
+pipeline_s3  lpbound@1.5 5.457e+04               2.931            7.094            2.36     2.285e+05     0.9507                 0.5637           5.53e+05          0.3928     3.199e+05     0.9507                 0.5177          7.742e+05          0.3928
+pipeline_s3      lpall@2 7.276e+04              0.6318            10.79            1.77     7.276e+04      2.986                   1.77          1.122e+06          0.1936     9.193e+04      3.308                  1.802          1.571e+06          0.1936
+pipeline_s3     lphalf@2 7.276e+04               1.762            11.52            1.77     1.831e+05      1.186                 0.7035          1.197e+06          0.1815     2.563e+05      1.186                 0.6461          1.676e+06          0.1815
+pipeline_s3    lpbound@2 7.276e+04               2.349            5.292            1.77     2.442e+05     0.8897                 0.5275          5.501e+05          0.3949     3.418e+05     0.8897                 0.4845          7.701e+05          0.3949
+
+B. The need per state group, in units of kappa * psi (the most the chain range allows; at margin 1/t a chain is safe if this is <= t, i.e. <= 0.7). lpall sees 'all', lphalf sees half_a and is tested on half_b, lpbound sees nothing, even / level see nothing
+  embedding        split  best4  train  heldout_top  flips    all  half_a  half_b
+   standard         even 0.5092 0.5092       0.4947  1.181  1.181  0.7811   1.181
+   standard        level 0.8008  0.806        1.022  1.132  1.132  0.9687   1.132
+   standard      lpall@1 0.5538 0.6429       0.6429 0.6429 0.6429  0.6429  0.6429
+   standard     lphalf@1 0.3257 0.4197       0.9402  1.068  1.068  0.3257   1.068
+   standard    lpbound@1 0.7503 0.7503       0.8901   1.07   1.07    1.07   1.038
+   standard   lpall@1.25 0.5893 0.6429       0.6429 0.6429 0.6429  0.6429  0.6429
+   standard  lphalf@1.25 0.2605 0.3358       0.7522   1.02   1.02  0.2605    1.02
+   standard lpbound@1.25 0.7503 0.7503       0.8901   1.07   1.07    1.07   1.038
+   standard    lpall@1.5 0.5538 0.6429       0.6429 0.6429 0.6429  0.6429  0.6429
+   standard   lphalf@1.5 0.2171 0.2798       0.6268  1.141  1.141  0.2171   1.141
+   standard  lpbound@1.5 0.7503 0.7503       0.8901   1.07   1.07    1.07   1.038
+   standard      lpall@2 0.5538 0.6429       0.6429 0.6429 0.6429  0.6429  0.6429
+   standard     lphalf@2 0.1628 0.2099       0.4701  1.106  1.106  0.1628   1.106
+   standard    lpbound@2 0.7503 0.7503       0.8901   1.07   1.07    1.07   1.038
+pipeline_s3         even  0.783  1.578        1.659  2.718  2.718   1.671   2.718
+pipeline_s3        level  1.872  1.872        2.084  2.561  2.561   2.117   2.561
+pipeline_s3      lpall@1      1  1.264        1.264  1.264  1.264   1.264   1.264
+pipeline_s3     lphalf@1 0.8829  1.159       0.9971  2.298  2.298  0.9971   2.298
+pipeline_s3    lpbound@1  1.857   1.94        2.344  3.325  3.325   2.344   3.325
+pipeline_s3   lpall@1.25    0.8  1.011        1.011  1.011  1.011   1.011   1.011
+pipeline_s3  lphalf@1.25 0.7977 0.9274        1.104  2.125  2.125  0.7977   2.125
+pipeline_s3 lpbound@1.25  1.802  1.916        2.146  3.021  3.021   2.178   3.021
+pipeline_s3    lpall@1.5 0.7353 0.8423       0.8423 0.8423 0.8423  0.8423  0.8423
+pipeline_s3   lphalf@1.5 0.6647 0.7728       0.9696  1.978  1.978  0.6647   1.978
+pipeline_s3  lpbound@1.5   1.52  1.597        1.871  2.931  2.931   1.871   2.931
+pipeline_s3      lpall@2 0.5515 0.6318       0.6318 0.6318 0.6318  0.6318  0.6318
+pipeline_s3     lphalf@2 0.4985 0.5796       0.7292  1.762  1.762  0.4985   1.762
+pipeline_s3    lpbound@2  1.207  2.037        1.694  2.349  2.349   2.037   2.349
+
+C. The number of chains whose need exceeds 0.7 * kappa * psi (they would force a larger range), per state group
+  embedding        split  best4  train  heldout_top  flips  all  half_a  half_b
+   standard         even      0      0            0      3    3       1       3
+   standard        level      1      2            3      4    4       3       4
+   standard      lpall@1      0      0            0      0    0       0       0
+   standard     lphalf@1      0      0            1      9   10       0      10
+   standard    lpbound@1      2      2            2      4    4       3       4
+   standard   lpall@1.25      0      0            0      0    0       0       0
+   standard  lphalf@1.25      0      0            1      8    9       0       9
+   standard lpbound@1.25      2      2            2      4    4       3       4
+   standard    lpall@1.5      0      0            0      0    0       0       0
+   standard   lphalf@1.5      0      0            0      6    6       0       6
+   standard  lpbound@1.5      2      2            2      4    4       3       4
+   standard      lpall@2      0      0            0      0    0       0       0
+   standard     lphalf@2      0      0            0      6    6       0       6
+   standard    lpbound@2      2      2            2      4    4       3       4
+pipeline_s3         even      2      4            5     10   10       5      10
+pipeline_s3        level      8     10           11     14   14      12      14
+pipeline_s3      lpall@1      3      5            6      6    6       6       6
+pipeline_s3     lphalf@1      1      2            4     16   16       2      16
+pipeline_s3    lpbound@1      6      9           10     12   12      10      12
+pipeline_s3   lpall@1.25      1      2            4      4    4       4       4
+pipeline_s3  lphalf@1.25      2      2            3     14   14       2      14
+pipeline_s3 lpbound@1.25      6      8            8      9    9       9       9
+pipeline_s3    lpall@1.5      1      2            2      2    2       2       2
+pipeline_s3   lphalf@1.5      0      1            1     14   14       0      14
+pipeline_s3  lpbound@1.5      5      5            6      9    9       7       8
+pipeline_s3      lpall@2      0      0            0      0    0       0       0
+pipeline_s3     lphalf@2      0      0            1     13   13       0      13
+pipeline_s3    lpbound@2      5      5            5      6    6       5       6
+
+D. Checks of the re-splitting on the real embeddings
+[PASS] standard: sum rules and range hold (678 pieces, 11959 LP rows)
+[PASS] standard: over all states the LP's worst need (1.656e+05) is not above the level split's (2.917e+05) [level factor 1 only]
+[PASS] standard: the LP's own optimum t (1.656e+05) equals the evaluator's worst need (1.656e+05)
+[PASS] standard: the state-free LP's optimum (7.945e+05) equals the bound of its pieces (7.945e+05)
+[PASS] standard: the state-free bound covers the real need of every chain at every state (level, lpall, lpbound)
+[PASS] standard: needs agree with D.chain_stability on 31 chains of 2..8 qubits (largest difference 2.91e-11)
+[PASS] standard: with intact chains the re-split model has exactly the logical energy
+[PASS] pipeline_s3: sum rules and range hold (665 pieces, 13024 LP rows)
+[PASS] pipeline_s3: over all states the LP's worst need (9.193e+04) is not above the level split's (1.863e+05) [level factor 1 only]
+[PASS] pipeline_s3: the LP's own optimum t (9.193e+04) equals the evaluator's worst need (9.193e+04)
+[FAIL] pipeline_s3: the state-free LP's optimum (8.053e+05) equals the bound of its pieces (8.053e+05)
+[PASS] pipeline_s3: the state-free bound covers the real need of every chain at every state (level, lpall, lpbound)
+[PASS] pipeline_s3: needs agree with D.chain_stability on 31 chains of 2..8 qubits (largest difference 1.46e-11)
+[PASS] pipeline_s3: with intact chains the re-split model has exactly the logical energy
+
+13 of 14 checks passed
+
+E. What each arm programs at 5 DAC bits (no sampler). scale_vs_std = programmed scale / the standard's; needed_fraction = the bond the worst chain needs at the best state / the device's chain limit (the strengths of the lp arms were set from the states named in strengths_from); lam_max > 1: some chain breaks at the best state; rank_opt / n_pref_infeasible = 1 / 0 is a faithful landscape
+                        arm    strengths_from  scale_vs_std  needed_fraction  lam_max  n_unstable  rank_opt  n_pref_infeasible
+       std_even_oracle@t0.7      best4 states             1           0.5625      0.8           0        67                 32
+      std_level_oracle@t0.7      best4 states             1              0.5   0.6275           0        21                  6
+    pipeline_s3_oracle@t0.7      best4 states         1.843           0.6562   0.9167           0        54                 12
+       std_even_oracle@t0.5      best4 states         0.982           0.5625   0.5714           0        71                 35
+      std_level_oracle@t0.5      best4 states         0.731           0.4688   0.5882           0        40                 14
+    pipeline_s3_oracle@t0.5      best4 states         1.316              0.5   0.6667           0        13                  3
+            std_lpall1@t0.7         71 states             1           0.2812   0.3636           0        21                  8
+          std_lpall1.5@t0.7         71 states             1           0.1562    0.303           0        29                  8
+           std_lphalf1@t0.7         35 states             1           0.3125   0.6061           0        54                 23
+         std_lphalf1.5@t0.7         35 states        0.6667           0.1562    0.303           0        66                 27
+          std_lpbound1@t0.7 no states (bound)         0.227           0.1875   0.4444           0        42                 16
+        std_lpbound1.5@t0.7 no states (bound)         0.227           0.1875   0.4444           0        42                 16
+    pipeline_s3_lpall1@t0.7         71 states         1.962           0.3438   0.5714           0         9                  3
+  pipeline_s3_lpall1.5@t0.7         71 states         1.962           0.3438   0.4889           0         7                  4
+   pipeline_s3_lphalf1@t0.7         35 states         2.486            0.625   0.7619           0        26                  8
+ pipeline_s3_lphalf1.5@t0.7         35 states          2.36           0.2812   0.5455           0        42                  5
+  pipeline_s3_lpbound1@t0.7 no states (bound)        0.2239           0.1562   0.4167           0        61                 27
+pipeline_s3_lpbound1.5@t0.7 no states (bound)        0.2329             0.25   0.4167           0        65                 29
+            std_lpall1@t0.5         71 states        0.7777           0.2812   0.4167           0        28                  9
+          std_lpall1.5@t0.5         71 states        0.7777           0.1562   0.3704           0        37                 11
+           std_lphalf1@t0.5         35 states             1           0.3125   0.5128           0        54                 23
+         std_lphalf1.5@t0.5         35 states        0.6667           0.1562    0.303           0        66                 27
+          std_lpbound1@t0.5 no states (bound)        0.1621           0.1875   0.2857           0        49                 25
+        std_lpbound1.5@t0.5 no states (bound)        0.1621           0.1875   0.2857           0        49                 25
+    pipeline_s3_lpall1@t0.5         71 states         1.401             0.25   0.5333           0        16                  4
+  pipeline_s3_lpall1.5@t0.5         71 states         1.401             0.25   0.5714           0        28                  5
+   pipeline_s3_lphalf1@t0.5         35 states         1.775           0.3438   0.5556           0        16                  6
+ pipeline_s3_lphalf1.5@t0.5         35 states         1.775           0.2344   0.4167           0         9                  2
+  pipeline_s3_lpbound1@t0.5 no states (bound)        0.1599            0.125   0.2222           0         8                  5
+pipeline_s3_lpbound1.5@t0.5 no states (bound)        0.1664            0.125   0.2051           0        16                  7
+
+[PASS] the emulator's reported scale factor equals the model computed here in every run (270 runs, largest relative difference 0.0e+00; the emulator called the swapped embed_bqm in every run, or the run would have stopped)
+
+F. The results (mean over 3 seeds, % of reads, 5 DAC bits). good10_L3 = chains free, no DAC; good10_L4 = with the DAC; good10_L5 = the full emulator. The last columns are for L5: opt, feasible, intact (reads without a broken chain), n_unique, and the good reads and optimal reads after both descents
+                        arm  good10_L3  good10_L4  good10_L5     opt  feasible  intact  n_unique  after_good10  after_opt
+       std_even_oracle@t0.7      2.133      1.333     0.9333       0      13.8   74.83      1000         12.23    0.03333
+      std_level_oracle@t0.7     0.9667        1.3        0.9 0.03333      12.2   19.23      1000          10.9        0.2
+    pipeline_s3_oracle@t0.7      15.43      17.83      17.57   2.933      18.5       0       274         68.83    0.06667
+       std_even_oracle@t0.5      2.267        0.9     0.8333       0     13.43   71.47     999.7          11.3     0.1667
+      std_level_oracle@t0.5      1.767      1.367      1.767 0.06667     12.87    82.3      1000         14.93     0.3667
+    pipeline_s3_oracle@t0.5      5.233      3.133      3.033     0.1      15.3   27.17       986         22.33     0.1333
+            std_lpall1@t0.7     0.4333     0.5333     0.4333     0.1     2.233     7.5     986.7         2.633        0.2
+          std_lpall1.5@t0.7        0.4     0.1667     0.4333 0.03333     3.067     2.1     989.7           1.6    0.03333
+           std_lphalf1@t0.7          0        0.1          0       0       3.4       0     953.7             0          0
+         std_lphalf1.5@t0.7    0.03333    0.03333    0.06667 0.03333     6.567       0     998.7        0.3333    0.03333
+          std_lpbound1@t0.7      1.833        1.9        1.5     0.1     4.867   76.17      1000         21.83     0.2333
+        std_lpbound1.5@t0.7      1.533        1.9      1.933       0       5.9   75.77      1000         21.17     0.1667
+    pipeline_s3_lpall1@t0.7    0.03333    0.06667          0       0     1.333 0.06667     224.3       0.06667          0
+  pipeline_s3_lpall1.5@t0.7          0          0          0       0      20.2       0       898             0          0
+   pipeline_s3_lphalf1@t0.7          0          0          0       0    0.1667       0     232.3             0          0
+ pipeline_s3_lphalf1.5@t0.7          0          0          0       0     1.933       0       864             0          0
+  pipeline_s3_lpbound1@t0.7      1.467     0.7667        0.7 0.06667       3.5    10.3      1000         20.27     0.1667
+pipeline_s3_lpbound1.5@t0.7      1.767        1.1        0.9       0     3.667   12.43      1000         17.03        0.4
+            std_lpall1@t0.5        1.2      1.233      1.333 0.03333     11.77   50.43     999.7         9.167     0.1333
+          std_lpall1.5@t0.5      1.267      1.167     0.7667 0.03333     10.23   46.83       999         5.633     0.1667
+           std_lphalf1@t0.5          0          0          0       0       1.9       0     965.3       0.03333          0
+         std_lphalf1.5@t0.5    0.03333    0.03333    0.06667 0.03333     6.567       0     998.7        0.3333    0.03333
+          std_lpbound1@t0.5      1.733     0.8667        0.7     0.1     3.567   77.67      1000         18.27        0.5
+        std_lpbound1.5@t0.5      1.567     0.8667        0.7       0     3.767   77.13      1000         18.33        0.3
+    pipeline_s3_lpall1@t0.5      1.833     0.9333      1.167 0.06667     12.97   22.73       985         6.167    0.06667
+  pipeline_s3_lpall1.5@t0.5    0.06667     0.1667        0.2       0     23.17  0.9333     855.3        0.5667    0.03333
+   pipeline_s3_lphalf1@t0.5          0          0          0       0       1.1       0       501             0          0
+ pipeline_s3_lphalf1.5@t0.5     0.1667     0.2333     0.1333       0       6.9       0       845           0.5          0
+  pipeline_s3_lpbound1@t0.5      1.467     0.5333     0.7667 0.06667     4.067     3.3      1000         15.73     0.3333
+pipeline_s3_lpbound1.5@t0.5      1.633     0.7333     0.9333 0.06667       4.6   13.07      1000         14.57        0.1
+
+Reading guide
+  * Table A, the objective. objective_gain is what psi_star promises. gain@t is what is left once every chain must hold with margin 1/t.
+    The lpall rows are the floor (the best any split can do over these states); lphalf shows what a split trained on half the states does on
+    the other half (table B, column half_b); lpbound is the state-free method (no states, only the bound).
+      - gain_vs_std_best@t of our lpall rows is the honest gain at equal footing (both embeddings split as well as possible).
+      - gain_free@t of our lpbound rows is what a method that knows no states can promise.
+    If these stay well above 1 the embedding is worth having, but they are lower than objective_gain: the objective should be psi_eff
+    = max(psi_star, need / (t * kappa)) and not psi_star.
+  * Table B / C: lphalf must be close to lpall on half_b for the training-state idea to work; lpbound must cover every group (its need can
+    never exceed its bound, which is checked in D).
+  * Table E / F: the arms in the emulator. lpall is a ceiling, lphalf and lpbound are the realistic ones. Compare good10_L4 / L5 and the
+    after-descent columns with std_even_oracle, std_level_oracle and the embedding's level oracle at the same tau; check intact and
+    n_unique (an arm whose reads collapse onto a few states is lying about its landscape).
+  * Tau values used: 0.7, 0.5.
