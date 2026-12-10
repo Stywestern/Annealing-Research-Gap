@@ -80,7 +80,7 @@ try:
     import pandapower as pp
     import pandapower.networks as pn
     from solvers.qubo_formulator import QuboFormulator
-    from solvers.simulated_quantum_annealing import s5_emulators as s5
+    from solvers.simulated_quantum_annealing import emulator as s5
     from solvers.simulated_quantum_annealing.s1_hardware import Hardware, Schedule
     from solvers.simulated_quantum_annealing.s1b_embedding import find_embeddings, select_best
     from solvers.simulated_quantum_annealing.s2_mapping import IsingArrays, energies as ising_energies, quantise, scale_to_hardware
