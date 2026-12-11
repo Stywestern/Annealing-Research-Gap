@@ -1,0 +1,1999 @@
+{
+    "created_utc": "2026-12-11T12:50:31+00:00",
+    "grid": "case5",
+    "network_fingerprint": "b174f37174b0",
+    "seeds": [
+        271,
+        314,
+        2,
+        18112003,
+        1444
+    ],
+    "pipeline": {
+        "num_reads": 1000,
+        "num_sweeps": 10000,
+        "cache": "match"
+    },
+    "formulator_settings": {
+        "formulation": "dc_ptdf",
+        "mw_precision": 10.0,
+        "angle_precision": null,
+        "encoding": "bounded",
+        "bounded_mu": 8,
+        "snap_weights": true,
+        "tighten_bounds": true,
+        "presolve_line_screen": true,
+        "tight_angle_bounds": true,
+        "single_reference_angle": true,
+        "ptdf_threshold": 0.05,
+        "ptdf_rel_threshold": null,
+        "ptdf_round_to": null,
+        "decode_with_full_ptdf": true,
+        "scale_line_constraints": true,
+        "smart_slack_side": true,
+        "theta_smart_slack": true,
+        "slack_precision_factor": 1.0,
+        "penalty_mode": "heuristic",
+        "penalty_safety": 1.5,
+        "penalty_balance": null,
+        "penalty_line": null,
+        "exact_max_bits": 18,
+        "feasibility_tol_mw": 10.0,
+        "rebalance_slack": true,
+        "default_max_mw": 500.0,
+        "ext_fallback_mult": 2.0
+    },
+    "problem": {
+        "formulation": "dc_ptdf",
+        "encoding": "bounded",
+        "quantum_domain_qubo": {
+            "total_logical_qubits": 42,
+            "bits_by_group": {
+                "gen": 21,
+                "sgen": 5,
+                "ext_grid": 5,
+                "bus": 0,
+                "slack_lines": 11
+            },
+            "num_interactions": 806,
+            "density_percent": 93.61207897793264
+        },
+        "coefficient_statistics": {
+            "qubo": {
+                "linear": {
+                    "count": 42,
+                    "min_abs": 18558.75351825768,
+                    "max_abs": 1003914.0085390953,
+                    "range": 54.093827344140735
+                },
+                "quadratic": {
+                    "count": 806,
+                    "min_abs": 91.98040199505316,
+                    "max_abs": 94528.04481592268,
+                    "range": 1027.6976699993825
+                },
+                "combined": {
+                    "count": 848,
+                    "min_abs": 91.98040199505316,
+                    "max_abs": 1003914.0085390953,
+                    "range": 10914.433800725152
+                }
+            },
+            "ising": {
+                "linear": {
+                    "count": 42,
+                    "min_abs": 1341.767985331835,
+                    "max_abs": 96800.0,
+                    "range": 72.14362025194707
+                },
+                "quadratic": {
+                    "count": 806,
+                    "min_abs": 22.99510049876329,
+                    "max_abs": 23632.01120398067,
+                    "range": 1027.6976699993825
+                },
+                "combined": {
+                    "count": 848,
+                    "min_abs": 22.99510049876329,
+                    "max_abs": 96800.0,
+                    "range": 4209.592387091591
+                }
+            }
+        },
+        "penalties": {
+            "balance": 6.0,
+            "line": {
+                "line_5": 6.0
+            }
+        },
+        "screening": {
+            "line_0": {
+                "min_mw": 75.56301618209895,
+                "max_mw": 383.9105620089975,
+                "rating_mw": 399.99999999999994,
+                "full_min_mw": 75.56301618209895,
+                "full_max_mw": 383.9105620089975,
+                "reason": "all encoded flows within rating"
+            },
+            "line_1": {
+                "min_mw": -112.73766905681583,
+                "max_mw": 272.0760724748824,
+                "rating_mw": 39836770.202398434,
+                "full_min_mw": -112.73766905681583,
+                "full_max_mw": 272.0760724748824,
+                "reason": "all encoded flows within rating"
+            },
+            "line_2": {
+                "min_mw": -424.8559019249596,
+                "max_mw": 16.043920315796527,
+                "rating_mw": 39836770.202398434,
+                "full_min_mw": -424.8559019249596,
+                "full_max_mw": 16.043920315796527,
+                "reason": "all encoded flows within rating"
+            },
+            "line_3": {
+                "min_mw": -224.43698381790108,
+                "max_mw": 83.91056200899753,
+                "rating_mw": 39836770.202398434,
+                "full_min_mw": -224.43698381790108,
+                "full_max_mw": 83.91056200899753,
+                "reason": "all encoded flows within rating"
+            },
+            "line_4": {
+                "min_mw": -342.96246558786015,
+                "max_mw": 122.43604377895667,
+                "rating_mw": 39836770.202398434,
+                "full_min_mw": -342.96246558786015,
+                "full_max_mw": 122.43604377895667,
+                "reason": "all encoded flows within rating"
+            },
+            "line_5": {
+                "min_mw": -335.4878837461614,
+                "max_mw": 84.29986535532417,
+                "rating_mw": 240.00000000000156,
+                "full_min_mw": -335.4878837461614,
+                "full_max_mw": 84.29986535532417,
+                "reason": "encoded",
+                "sign": 1,
+                "sigma": 0.4804517841303051,
+                "slack_bits": 11
+            }
+        },
+        "tightening": {
+            "gen_0": {
+                "original": [
+                    0.0,
+                    40.0
+                ],
+                "encoded_interval": [
+                    0.0,
+                    40.0
+                ]
+            },
+            "gen_1": {
+                "original": [
+                    0.0,
+                    520.0
+                ],
+                "encoded_interval": [
+                    0.0,
+                    520.0
+                ]
+            },
+            "gen_2": {
+                "original": [
+                    0.0,
+                    600.0
+                ],
+                "encoded_interval": [
+                    60.0,
+                    600.0
+                ]
+            },
+            "sgen_0": {
+                "original": [
+                    0.0,
+                    170.0
+                ],
+                "encoded_interval": [
+                    0.0,
+                    170.0
+                ]
+            },
+            "ext_grid_0": {
+                "original": [
+                    0.0,
+                    200.0
+                ],
+                "encoded_interval": [
+                    0.0,
+                    200.0
+                ]
+            }
+        },
+        "notes": []
+    },
+    "references": {
+        "classical_ip": {
+            "status": "Success",
+            "cost_eur_per_hr": 17479.897
+        },
+        "discrete_exact_primary": {
+            "status": "Success",
+            "cost_eur_per_hr": 16910.0,
+            "feasibility": {
+                "raw_imbalance_mw": 0.0,
+                "cost_raw_dispatch_eur": 16910.0,
+                "max_line_violation_mw": 9.92596309816895,
+                "tolerance_mw": 10.0,
+                "total_load_mw": 1000.0,
+                "total_generation_mw": 1000.0,
+                "raw_feasible": true,
+                "reported_feasible": true,
+                "encoded_state_feasible": null,
+                "is_feasible": true,
+                "balance_tol_mw": 10.0,
+                "line_tol_mw": 10.0
+            }
+        },
+        "discrete_exact_strict": {
+            "status_code": 0,
+            "message": "Optimization terminated successfully. (HiGHS Status 7: Optimal)",
+            "proven_optimal": true,
+            "objective": 17510.0,
+            "dual_bound": 17510.0,
+            "gap_pct": 0.0,
+            "nodes": 1,
+            "seconds": 0.040513038635253906,
+            "balance_tol_mw": 1e-06,
+            "line_tol_mw": 1e-06,
+            "rebalance_cost_modelled": false,
+            "reference_cost_cuts": 0,
+            "rows": 12,
+            "columns": 152,
+            "decoded_cost": 17510.0,
+            "decoded_feasible": true,
+            "raw_imbalance_mw": 0.0,
+            "primary_minus_strict_cost": -600.0,
+            "verdict": "optimal"
+        }
+    },
+    "groups": [
+        {
+            "title": "Logical SA (dc_ptdf)",
+            "solver_settings": {
+                "num_reads": 1000,
+                "num_sweeps": 10000,
+                "max_decode": null,
+                "postprocess": null,
+                "sampler_kwargs": null
+            },
+            "module_constants": null,
+            "average": {
+                "n_runs": 5,
+                "n_usable": 5,
+                "n_feasible": 5,
+                "cost_eur_per_hr": {
+                    "n": 5,
+                    "mean": 17122.0,
+                    "sd": 125.37942414925983,
+                    "min": 17010.0,
+                    "max": 17310.0
+                },
+                "gap_vs_ip_pct": {
+                    "n": 5,
+                    "mean": -2.047477739714375,
+                    "sd": 0.7172778200538584,
+                    "min": -2.6882137806647304,
+                    "max": -0.971956528119135
+                },
+                "gap_vs_exact_pct": {
+                    "n": 5,
+                    "mean": 1.2536960378474276,
+                    "sd": 0.7414513551109394,
+                    "min": 0.5913660555884093,
+                    "max": 2.365464222353637
+                },
+                "raw_imbalance_mw": {
+                    "n": 5,
+                    "mean": 0.0,
+                    "sd": 0.0,
+                    "min": 0.0,
+                    "max": 0.0
+                },
+                "max_line_violation_mw": {
+                    "n": 5,
+                    "mean": 5.878678432465881,
+                    "sd": 1.981162424800971,
+                    "min": 2.7720546918883713,
+                    "max": 7.594949234361508
+                },
+                "chain_break_fraction_raw": {
+                    "n": 0,
+                    "mean": null,
+                    "sd": null,
+                    "min": null,
+                    "max": null
+                },
+                "time_s": {
+                    "n": 5,
+                    "mean": 10.4468,
+                    "sd": 0.628252580575679,
+                    "min": 9.5422,
+                    "max": 11.1238
+                },
+                "stages": {
+                    "raw": {
+                        "feasible_pct_over_runs": {
+                            "n": 5,
+                            "mean": 99.96000000000001,
+                            "sd": 0.0547722557505135,
+                            "min": 99.9,
+                            "max": 100.0
+                        },
+                        "pooled": {
+                            "n_feasible": 4998,
+                            "n_reads": 5000,
+                            "feasible_pct": 99.96,
+                            "wilson95_pct": [
+                                99.85,
+                                99.99
+                            ]
+                        }
+                    },
+                    "final": {
+                        "feasible_pct_over_runs": {
+                            "n": 5,
+                            "mean": 99.96000000000001,
+                            "sd": 0.0547722557505135,
+                            "min": 99.9,
+                            "max": 100.0
+                        },
+                        "pooled": {
+                            "n_feasible": 4998,
+                            "n_reads": 5000,
+                            "feasible_pct": 99.96,
+                            "wilson95_pct": [
+                                99.85,
+                                99.99
+                            ]
+                        }
+                    }
+                },
+                "distinct_hardware_footprints": 1
+            },
+            "runs": [
+                {
+                    "seed": 271,
+                    "file": "sa_dc_ptdf_enc_bounded_prec_10.0_he4cc5131_seed271.json",
+                    "status": "Success",
+                    "usable": true,
+                    "cost_eur_per_hr": 17010.0,
+                    "is_feasible": true,
+                    "tolerance_mw": 10.0,
+                    "raw_imbalance_mw": 0.0,
+                    "max_line_violation_mw": 7.594949234361508,
+                    "max_line_loading_percent": 103.165,
+                    "dispatch_mw": {
+                        "generator_dispatch_mw": {
+                            "0": {
+                                "p_mw": 40.0
+                            },
+                            "1": {
+                                "p_mw": 210.0
+                            },
+                            "2": {
+                                "p_mw": 520.0
+                            }
+                        },
+                        "static_generator_dispatch_mw": {
+                            "0": {
+                                "p_mw": 170.0
+                            }
+                        },
+                        "slack_dispatch_mw": {
+                            "0": {
+                                "p_mw": 60.0
+                            }
+                        }
+                    },
+                    "time_s": 10.1511,
+                    "stage_quality": {
+                        "raw": {
+                            "n_reads": 1000,
+                            "n_reads_total": 1000,
+                            "decode_capped": false,
+                            "n_feasible": 999,
+                            "feasible_pct": 99.9,
+                            "feasible_ci95_pct": [
+                                99.43572970398398,
+                                99.98234581709428
+                            ],
+                            "n_unique_states_decoded": 1000,
+                            "n_unique_states_total": 1000,
+                            "cost_of_lowest_energy_feasible": 17010.0,
+                            "lowest_cost_among_feasible": 16980.0,
+                            "violations_among_infeasible_reads": {
+                                "balance": 0,
+                                "lines": 1,
+                                "bounds": 0
+                            },
+                            "lowest_energy_state_is_feasible": true,
+                            "infeasible_states_below_best_feasible": 0,
+                            "energy": {
+                                "best": 17356.09952323744,
+                                "mean": 20650.45315695133,
+                                "worst": 26013.766236111172,
+                                "std": 1479.3250059200907,
+                                "fraction_of_reads_at_lowest_energy": 0.001
+                            }
+                        },
+                        "final": {
+                            "n_reads": 1000,
+                            "n_reads_total": 1000,
+                            "decode_capped": false,
+                            "n_feasible": 999,
+                            "feasible_pct": 99.9,
+                            "feasible_ci95_pct": [
+                                99.43572970398398,
+                                99.98234581709428
+                            ],
+                            "n_unique_states_decoded": 1000,
+                            "n_unique_states_total": 1000,
+                            "cost_of_lowest_energy_feasible": 17010.0,
+                            "lowest_cost_among_feasible": 16980.0,
+                            "violations_among_infeasible_reads": {
+                                "balance": 0,
+                                "lines": 1,
+                                "bounds": 0
+                            },
+                            "lowest_energy_state_is_feasible": true,
+                            "infeasible_states_below_best_feasible": 0,
+                            "energy": {
+                                "best": 17356.09952323744,
+                                "mean": 20650.45315695133,
+                                "worst": 26013.766236111172,
+                                "std": 1479.3250059200907,
+                                "fraction_of_reads_at_lowest_energy": 0.001
+                            }
+                        }
+                    },
+                    "chain_break_fraction_raw": null,
+                    "sampler_stats": {
+                        "num_reads_requested": 1000,
+                        "num_sweeps_per_read": 10000,
+                        "unique_states_found": 1000,
+                        "energy_best": 17356.1,
+                        "energy_mean": 20650.45,
+                        "energy_worst": 26013.77,
+                        "energy_std_dev": 1479.33,
+                        "reads_checked_for_feasibility": 1000,
+                        "feasible_read_found": true,
+                        "chosen_sample_energy": 17356.09952323744,
+                        "selected_stage": "raw",
+                        "postprocess": null,
+                        "fraction_of_raw_reads_at_lowest_energy": 0.001
+                    },
+                    "hardware_metrics": {
+                        "qpu_target": "classical_cpu_simulated",
+                        "perfect_logical_solver": true,
+                        "logical_qubits": 42,
+                        "physical_qubits": 42,
+                        "qubit_overhead_factor": 1.0,
+                        "max_chain_length": 1,
+                        "mean_chain_length": 1.0,
+                        "circuit_depth": 0
+                    },
+                    "embedding_exploration": null,
+                    "emulator_digest": null
+                },
+                {
+                    "seed": 314,
+                    "file": "sa_dc_ptdf_enc_bounded_prec_10.0_h3cd4be0c_seed314.json",
+                    "status": "Success",
+                    "usable": true,
+                    "cost_eur_per_hr": 17110.0,
+                    "is_feasible": true,
+                    "tolerance_mw": 10.0,
+                    "raw_imbalance_mw": 0.0,
+                    "max_line_violation_mw": 5.944438750806881,
+                    "max_line_loading_percent": 102.477,
+                    "dispatch_mw": {
+                        "generator_dispatch_mw": {
+                            "0": {
+                                "p_mw": 40.0
+                            },
+                            "1": {
+                                "p_mw": 290.0
+                            },
+                            "2": {
+                                "p_mw": 490.0
+                            }
+                        },
+                        "static_generator_dispatch_mw": {
+                            "0": {
+                                "p_mw": 170.0
+                            }
+                        },
+                        "slack_dispatch_mw": {
+                            "0": {
+                                "p_mw": 10.0
+                            }
+                        }
+                    },
+                    "time_s": 10.9057,
+                    "stage_quality": {
+                        "raw": {
+                            "n_reads": 1000,
+                            "n_reads_total": 1000,
+                            "decode_capped": false,
+                            "n_feasible": 1000,
+                            "feasible_pct": 100.0,
+                            "feasible_ci95_pct": [
+                                99.61731014136095,
+                                100.0
+                            ],
+                            "n_unique_states_decoded": 1000,
+                            "n_unique_states_total": 1000,
+                            "cost_of_lowest_energy_feasible": 17110.0,
+                            "lowest_cost_among_feasible": 17060.0,
+                            "violations_among_infeasible_reads": {
+                                "balance": 0,
+                                "lines": 0,
+                                "bounds": 0
+                            },
+                            "lowest_energy_state_is_feasible": true,
+                            "infeasible_states_below_best_feasible": 0,
+                            "energy": {
+                                "best": 17322.0181123754,
+                                "mean": 20678.43463536609,
+                                "worst": 24972.215401101508,
+                                "std": 1430.9704882664828,
+                                "fraction_of_reads_at_lowest_energy": 0.001
+                            }
+                        },
+                        "final": {
+                            "n_reads": 1000,
+                            "n_reads_total": 1000,
+                            "decode_capped": false,
+                            "n_feasible": 1000,
+                            "feasible_pct": 100.0,
+                            "feasible_ci95_pct": [
+                                99.61731014136095,
+                                100.0
+                            ],
+                            "n_unique_states_decoded": 1000,
+                            "n_unique_states_total": 1000,
+                            "cost_of_lowest_energy_feasible": 17110.0,
+                            "lowest_cost_among_feasible": 17060.0,
+                            "violations_among_infeasible_reads": {
+                                "balance": 0,
+                                "lines": 0,
+                                "bounds": 0
+                            },
+                            "lowest_energy_state_is_feasible": true,
+                            "infeasible_states_below_best_feasible": 0,
+                            "energy": {
+                                "best": 17322.0181123754,
+                                "mean": 20678.43463536609,
+                                "worst": 24972.215401101508,
+                                "std": 1430.9704882664828,
+                                "fraction_of_reads_at_lowest_energy": 0.001
+                            }
+                        }
+                    },
+                    "chain_break_fraction_raw": null,
+                    "sampler_stats": {
+                        "num_reads_requested": 1000,
+                        "num_sweeps_per_read": 10000,
+                        "unique_states_found": 1000,
+                        "energy_best": 17322.02,
+                        "energy_mean": 20678.43,
+                        "energy_worst": 24972.22,
+                        "energy_std_dev": 1430.97,
+                        "reads_checked_for_feasibility": 1000,
+                        "feasible_read_found": true,
+                        "chosen_sample_energy": 17322.0181123754,
+                        "selected_stage": "raw",
+                        "postprocess": null,
+                        "fraction_of_raw_reads_at_lowest_energy": 0.001
+                    },
+                    "hardware_metrics": {
+                        "qpu_target": "classical_cpu_simulated",
+                        "perfect_logical_solver": true,
+                        "logical_qubits": 42,
+                        "physical_qubits": 42,
+                        "qubit_overhead_factor": 1.0,
+                        "max_chain_length": 1,
+                        "mean_chain_length": 1.0,
+                        "circuit_depth": 0
+                    },
+                    "embedding_exploration": null,
+                    "emulator_digest": null
+                },
+                {
+                    "seed": 2,
+                    "file": "sa_dc_ptdf_enc_bounded_prec_10.0_h1488c4d2_seed2.json",
+                    "status": "Success",
+                    "usable": true,
+                    "cost_eur_per_hr": 17010.0,
+                    "is_feasible": true,
+                    "tolerance_mw": 10.0,
+                    "raw_imbalance_mw": 0.0,
+                    "max_line_violation_mw": 7.594949234361508,
+                    "max_line_loading_percent": 103.165,
+                    "dispatch_mw": {
+                        "generator_dispatch_mw": {
+                            "0": {
+                                "p_mw": 40.0
+                            },
+                            "1": {
+                                "p_mw": 210.0
+                            },
+                            "2": {
+                                "p_mw": 520.0
+                            }
+                        },
+                        "static_generator_dispatch_mw": {
+                            "0": {
+                                "p_mw": 170.0
+                            }
+                        },
+                        "slack_dispatch_mw": {
+                            "0": {
+                                "p_mw": 60.0
+                            }
+                        }
+                    },
+                    "time_s": 9.5422,
+                    "stage_quality": {
+                        "raw": {
+                            "n_reads": 1000,
+                            "n_reads_total": 1000,
+                            "decode_capped": false,
+                            "n_feasible": 999,
+                            "feasible_pct": 99.9,
+                            "feasible_ci95_pct": [
+                                99.43572970398398,
+                                99.98234581709428
+                            ],
+                            "n_unique_states_decoded": 1000,
+                            "n_unique_states_total": 1000,
+                            "cost_of_lowest_energy_feasible": 17010.0,
+                            "lowest_cost_among_feasible": 17010.0,
+                            "violations_among_infeasible_reads": {
+                                "balance": 1,
+                                "lines": 0,
+                                "bounds": 0
+                            },
+                            "lowest_energy_state_is_feasible": true,
+                            "infeasible_states_below_best_feasible": 0,
+                            "energy": {
+                                "best": 17356.09952323773,
+                                "mean": 20620.500706077808,
+                                "worst": 24898.06457328284,
+                                "std": 1486.6716041799864,
+                                "fraction_of_reads_at_lowest_energy": 0.001
+                            }
+                        },
+                        "final": {
+                            "n_reads": 1000,
+                            "n_reads_total": 1000,
+                            "decode_capped": false,
+                            "n_feasible": 999,
+                            "feasible_pct": 99.9,
+                            "feasible_ci95_pct": [
+                                99.43572970398398,
+                                99.98234581709428
+                            ],
+                            "n_unique_states_decoded": 1000,
+                            "n_unique_states_total": 1000,
+                            "cost_of_lowest_energy_feasible": 17010.0,
+                            "lowest_cost_among_feasible": 17010.0,
+                            "violations_among_infeasible_reads": {
+                                "balance": 1,
+                                "lines": 0,
+                                "bounds": 0
+                            },
+                            "lowest_energy_state_is_feasible": true,
+                            "infeasible_states_below_best_feasible": 0,
+                            "energy": {
+                                "best": 17356.09952323773,
+                                "mean": 20620.500706077808,
+                                "worst": 24898.06457328284,
+                                "std": 1486.6716041799864,
+                                "fraction_of_reads_at_lowest_energy": 0.001
+                            }
+                        }
+                    },
+                    "chain_break_fraction_raw": null,
+                    "sampler_stats": {
+                        "num_reads_requested": 1000,
+                        "num_sweeps_per_read": 10000,
+                        "unique_states_found": 1000,
+                        "energy_best": 17356.1,
+                        "energy_mean": 20620.5,
+                        "energy_worst": 24898.06,
+                        "energy_std_dev": 1486.67,
+                        "reads_checked_for_feasibility": 1000,
+                        "feasible_read_found": true,
+                        "chosen_sample_energy": 17356.09952323773,
+                        "selected_stage": "raw",
+                        "postprocess": null,
+                        "fraction_of_raw_reads_at_lowest_energy": 0.001
+                    },
+                    "hardware_metrics": {
+                        "qpu_target": "classical_cpu_simulated",
+                        "perfect_logical_solver": true,
+                        "logical_qubits": 42,
+                        "physical_qubits": 42,
+                        "qubit_overhead_factor": 1.0,
+                        "max_chain_length": 1,
+                        "mean_chain_length": 1.0,
+                        "circuit_depth": 0
+                    },
+                    "embedding_exploration": null,
+                    "emulator_digest": null
+                },
+                {
+                    "seed": 18112003,
+                    "file": "sa_dc_ptdf_enc_bounded_prec_10.0_h923fd506_seed18112003.json",
+                    "status": "Success",
+                    "usable": true,
+                    "cost_eur_per_hr": 17170.0,
+                    "is_feasible": true,
+                    "tolerance_mw": 10.0,
+                    "raw_imbalance_mw": 0.0,
+                    "max_line_violation_mw": 5.487000250911137,
+                    "max_line_loading_percent": 102.286,
+                    "dispatch_mw": {
+                        "generator_dispatch_mw": {
+                            "0": {
+                                "p_mw": 30.0
+                            },
+                            "1": {
+                                "p_mw": 250.0
+                            },
+                            "2": {
+                                "p_mw": 510.0
+                            }
+                        },
+                        "static_generator_dispatch_mw": {
+                            "0": {
+                                "p_mw": 170.0
+                            }
+                        },
+                        "slack_dispatch_mw": {
+                            "0": {
+                                "p_mw": 40.0
+                            }
+                        }
+                    },
+                    "time_s": 10.5112,
+                    "stage_quality": {
+                        "raw": {
+                            "n_reads": 1000,
+                            "n_reads_total": 1000,
+                            "decode_capped": false,
+                            "n_feasible": 1000,
+                            "feasible_pct": 100.0,
+                            "feasible_ci95_pct": [
+                                99.61731014136095,
+                                100.0
+                            ],
+                            "n_unique_states_decoded": 1000,
+                            "n_unique_states_total": 1000,
+                            "cost_of_lowest_energy_feasible": 17170.0,
+                            "lowest_cost_among_feasible": 17090.0,
+                            "violations_among_infeasible_reads": {
+                                "balance": 0,
+                                "lines": 0,
+                                "bounds": 0
+                            },
+                            "lowest_energy_state_is_feasible": true,
+                            "infeasible_states_below_best_feasible": 0,
+                            "energy": {
+                                "best": 17350.643030523206,
+                                "mean": 20628.86644316553,
+                                "worst": 24891.225129800267,
+                                "std": 1439.726552513241,
+                                "fraction_of_reads_at_lowest_energy": 0.001
+                            }
+                        },
+                        "final": {
+                            "n_reads": 1000,
+                            "n_reads_total": 1000,
+                            "decode_capped": false,
+                            "n_feasible": 1000,
+                            "feasible_pct": 100.0,
+                            "feasible_ci95_pct": [
+                                99.61731014136095,
+                                100.0
+                            ],
+                            "n_unique_states_decoded": 1000,
+                            "n_unique_states_total": 1000,
+                            "cost_of_lowest_energy_feasible": 17170.0,
+                            "lowest_cost_among_feasible": 17090.0,
+                            "violations_among_infeasible_reads": {
+                                "balance": 0,
+                                "lines": 0,
+                                "bounds": 0
+                            },
+                            "lowest_energy_state_is_feasible": true,
+                            "infeasible_states_below_best_feasible": 0,
+                            "energy": {
+                                "best": 17350.643030523206,
+                                "mean": 20628.86644316553,
+                                "worst": 24891.225129800267,
+                                "std": 1439.726552513241,
+                                "fraction_of_reads_at_lowest_energy": 0.001
+                            }
+                        }
+                    },
+                    "chain_break_fraction_raw": null,
+                    "sampler_stats": {
+                        "num_reads_requested": 1000,
+                        "num_sweeps_per_read": 10000,
+                        "unique_states_found": 1000,
+                        "energy_best": 17350.64,
+                        "energy_mean": 20628.87,
+                        "energy_worst": 24891.23,
+                        "energy_std_dev": 1439.73,
+                        "reads_checked_for_feasibility": 1000,
+                        "feasible_read_found": true,
+                        "chosen_sample_energy": 17350.643030523206,
+                        "selected_stage": "raw",
+                        "postprocess": null,
+                        "fraction_of_raw_reads_at_lowest_energy": 0.001
+                    },
+                    "hardware_metrics": {
+                        "qpu_target": "classical_cpu_simulated",
+                        "perfect_logical_solver": true,
+                        "logical_qubits": 42,
+                        "physical_qubits": 42,
+                        "qubit_overhead_factor": 1.0,
+                        "max_chain_length": 1,
+                        "mean_chain_length": 1.0,
+                        "circuit_depth": 0
+                    },
+                    "embedding_exploration": null,
+                    "emulator_digest": null
+                },
+                {
+                    "seed": 1444,
+                    "file": "sa_dc_ptdf_enc_bounded_prec_10.0_hdc54a906_seed1444.json",
+                    "status": "Success",
+                    "usable": true,
+                    "cost_eur_per_hr": 17310.0,
+                    "is_feasible": true,
+                    "tolerance_mw": 10.0,
+                    "raw_imbalance_mw": 0.0,
+                    "max_line_violation_mw": 2.7720546918883713,
+                    "max_line_loading_percent": 101.155,
+                    "dispatch_mw": {
+                        "generator_dispatch_mw": {
+                            "0": {
+                                "p_mw": 40.0
+                            },
+                            "1": {
+                                "p_mw": 240.0
+                            },
+                            "2": {
+                                "p_mw": 500.0
+                            }
+                        },
+                        "static_generator_dispatch_mw": {
+                            "0": {
+                                "p_mw": 170.0
+                            }
+                        },
+                        "slack_dispatch_mw": {
+                            "0": {
+                                "p_mw": 50.0
+                            }
+                        }
+                    },
+                    "time_s": 11.1238,
+                    "stage_quality": {
+                        "raw": {
+                            "n_reads": 1000,
+                            "n_reads_total": 1000,
+                            "decode_capped": false,
+                            "n_feasible": 1000,
+                            "feasible_pct": 100.0,
+                            "feasible_ci95_pct": [
+                                99.61731014136095,
+                                100.0
+                            ],
+                            "n_unique_states_decoded": 1000,
+                            "n_unique_states_total": 1000,
+                            "cost_of_lowest_energy_feasible": 17310.0,
+                            "lowest_cost_among_feasible": 17100.0,
+                            "violations_among_infeasible_reads": {
+                                "balance": 0,
+                                "lines": 0,
+                                "bounds": 0
+                            },
+                            "lowest_energy_state_is_feasible": true,
+                            "infeasible_states_below_best_feasible": 0,
+                            "energy": {
+                                "best": 17356.10572329245,
+                                "mean": 20644.285427197905,
+                                "worst": 24803.161480772542,
+                                "std": 1431.2415667977484,
+                                "fraction_of_reads_at_lowest_energy": 0.001
+                            }
+                        },
+                        "final": {
+                            "n_reads": 1000,
+                            "n_reads_total": 1000,
+                            "decode_capped": false,
+                            "n_feasible": 1000,
+                            "feasible_pct": 100.0,
+                            "feasible_ci95_pct": [
+                                99.61731014136095,
+                                100.0
+                            ],
+                            "n_unique_states_decoded": 1000,
+                            "n_unique_states_total": 1000,
+                            "cost_of_lowest_energy_feasible": 17310.0,
+                            "lowest_cost_among_feasible": 17100.0,
+                            "violations_among_infeasible_reads": {
+                                "balance": 0,
+                                "lines": 0,
+                                "bounds": 0
+                            },
+                            "lowest_energy_state_is_feasible": true,
+                            "infeasible_states_below_best_feasible": 0,
+                            "energy": {
+                                "best": 17356.10572329245,
+                                "mean": 20644.285427197905,
+                                "worst": 24803.161480772542,
+                                "std": 1431.2415667977484,
+                                "fraction_of_reads_at_lowest_energy": 0.001
+                            }
+                        }
+                    },
+                    "chain_break_fraction_raw": null,
+                    "sampler_stats": {
+                        "num_reads_requested": 1000,
+                        "num_sweeps_per_read": 10000,
+                        "unique_states_found": 1000,
+                        "energy_best": 17356.11,
+                        "energy_mean": 20644.29,
+                        "energy_worst": 24803.16,
+                        "energy_std_dev": 1431.24,
+                        "reads_checked_for_feasibility": 1000,
+                        "feasible_read_found": true,
+                        "chosen_sample_energy": 17356.10572329245,
+                        "selected_stage": "raw",
+                        "postprocess": null,
+                        "fraction_of_raw_reads_at_lowest_energy": 0.001
+                    },
+                    "hardware_metrics": {
+                        "qpu_target": "classical_cpu_simulated",
+                        "perfect_logical_solver": true,
+                        "logical_qubits": 42,
+                        "physical_qubits": 42,
+                        "qubit_overhead_factor": 1.0,
+                        "max_chain_length": 1,
+                        "mean_chain_length": 1.0,
+                        "circuit_depth": 0
+                    },
+                    "embedding_exploration": null,
+                    "emulator_digest": null
+                }
+            ]
+        },
+        {
+            "title": "Emulated QPU (SA_FREEZEOUT)",
+            "solver_settings": {
+                "num_reads": 1000,
+                "reads_per_programming": 100,
+                "postprocess": "logical",
+                "chain_break_method": "majority",
+                "spin_reversal": false,
+                "programming": {
+                    "dac_step_h": 0.01,
+                    "dac_step_j": 0.005,
+                    "ice_sigma_h": 0.01,
+                    "ice_sigma_j": 0.01,
+                    "systematic": null
+                },
+                "sampler_options": {
+                    "num_sweeps": 10000
+                },
+                "relative_chain_multiplier": 1.0
+            },
+            "module_constants": {
+                "class": "EmulatedQPU",
+                "master_seed": 271,
+                "config_hash": "03e3fff6487d588e80a0371da3681914c06e22376baaa12536a323948044ec9a",
+                "programmer": {
+                    "hardware": {
+                        "name": "ideal_zephyr_Z(12,4)",
+                        "source": "documented_reference",
+                        "topology": {
+                            "type": "zephyr",
+                            "shape": [
+                                12,
+                                4
+                            ]
+                        },
+                        "n_qubits": 4800,
+                        "n_couplers": 45864,
+                        "n_groups": 9600,
+                        "graph_sha256": "c2a2c370205683eb5dcf2304c577b39052eef105a16867346bf0c43b117cb7e8",
+                        "h_range": [
+                            -4.0,
+                            4.0
+                        ],
+                        "j_range": [
+                            -2.0,
+                            1.0
+                        ],
+                        "per_group_coupling_range": [
+                            -13.0,
+                            10.0
+                        ],
+                        "temperature_mk": 20.0
+                    },
+                    "programming": {
+                        "dac_step_h": 0.01,
+                        "dac_step_j": 0.005,
+                        "ice_sigma_h": 0.01,
+                        "ice_sigma_j": 0.01,
+                        "systematic": null
+                    },
+                    "scaling": "common_factor_zephyr",
+                    "quantization": "uniform_zero_centered",
+                    "group_correction": "largest_magnitude_toward_zero"
+                },
+                "schedule": {
+                    "source": "standard_annealing_schedule_Ad2Sys1.csv",
+                    "points": 1001,
+                    "sha256": "276117a1c61d68777720d807622f4da30899fa1aafeb00779b08c36c18df4c3c",
+                    "crossing_s": 0.2653229583490124,
+                    "A_range_ghz": [
+                        3.3e-07,
+                        11.31481618
+                    ],
+                    "B_range_ghz": [
+                        0.55821572,
+                        14.73382979
+                    ]
+                },
+                "sampler": {
+                    "class": "SAFreezeout",
+                    "method": "anneal",
+                    "temperature_mk": 20.0,
+                    "freeze_s": 0.6,
+                    "beta_hot": 0.1,
+                    "beta_hot_used": 0.1,
+                    "beta_final": 7.925660866521613,
+                    "num_sweeps": 10000
+                },
+                "postprocessor": {
+                    "descent": {
+                        "tol_rel": 1e-09,
+                        "tol_abs": null,
+                        "max_steps": null,
+                        "tie_break": "first",
+                        "two_flip": false,
+                        "two_flip_rounds": 20,
+                        "pair_chunk": 32,
+                        "refresh_every": 64
+                    },
+                    "physical_objective": "ideal_physical_bqm",
+                    "logical_objective": "original_logical_bqm"
+                },
+                "rng_scheme": "seedsequence_v1"
+            },
+            "average": {
+                "n_runs": 5,
+                "n_usable": 5,
+                "n_feasible": 5,
+                "cost_eur_per_hr": {
+                    "n": 5,
+                    "mean": 18348.0,
+                    "sd": 94.18067742376883,
+                    "min": 18220.0,
+                    "max": 18430.0
+                },
+                "gap_vs_ip_pct": {
+                    "n": 5,
+                    "mean": 4.966293565688625,
+                    "sd": 0.5387942355940013,
+                    "min": 4.234023804602505,
+                    "max": 5.435403881384421
+                },
+                "gap_vs_exact_pct": {
+                    "n": 5,
+                    "mean": 8.503843879361325,
+                    "sd": 0.5569525572073855,
+                    "min": 7.7468953282081605,
+                    "max": 8.98876404494382
+                },
+                "raw_imbalance_mw": {
+                    "n": 5,
+                    "mean": 0.0,
+                    "sd": 0.0,
+                    "min": 0.0,
+                    "max": 0.0
+                },
+                "max_line_violation_mw": {
+                    "n": 5,
+                    "mean": 0.0,
+                    "sd": 0.0,
+                    "min": 0.0,
+                    "max": 0.0
+                },
+                "chain_break_fraction_raw": {
+                    "n": 5,
+                    "mean": 0.14823809523809522,
+                    "sd": 0.001892969448600094,
+                    "min": 0.14635714285714285,
+                    "max": 0.15121428571428572
+                },
+                "time_s": {
+                    "n": 5,
+                    "mean": 48.73542281580048,
+                    "sd": 3.871100006711396,
+                    "min": 44.81857454400051,
+                    "max": 54.93498857400118
+                },
+                "stages": {
+                    "raw": {
+                        "feasible_pct_over_runs": {
+                            "n": 5,
+                            "mean": 8.74,
+                            "sd": 0.7924645102463583,
+                            "min": 7.8,
+                            "max": 9.8
+                        },
+                        "pooled": {
+                            "n_feasible": 437,
+                            "n_reads": 5000,
+                            "feasible_pct": 8.74,
+                            "wilson95_pct": [
+                                7.99,
+                                9.55
+                            ]
+                        }
+                    },
+                    "final": {
+                        "feasible_pct_over_runs": {
+                            "n": 5,
+                            "mean": 100.0,
+                            "sd": 0.0,
+                            "min": 100.0,
+                            "max": 100.0
+                        },
+                        "pooled": {
+                            "n_feasible": 5000,
+                            "n_reads": 5000,
+                            "feasible_pct": 100.0,
+                            "wilson95_pct": [
+                                99.92,
+                                100.0
+                            ]
+                        }
+                    }
+                },
+                "distinct_hardware_footprints": 1
+            },
+            "runs": [
+                {
+                    "seed": 271,
+                    "file": "sqa_sa_freezeout_dc_ptdf_enc_bounded_prec_10.0_h885911f0_seed271.json",
+                    "status": "Success",
+                    "usable": true,
+                    "cost_eur_per_hr": 18430.0,
+                    "is_feasible": true,
+                    "tolerance_mw": 10.0,
+                    "raw_imbalance_mw": 0.0,
+                    "max_line_violation_mw": 0.0,
+                    "max_line_loading_percent": 95.36801111083564,
+                    "dispatch_mw": {
+                        "generator_dispatch_mw": {
+                            "0": {
+                                "p_mw": 20.0
+                            },
+                            "1": {
+                                "p_mw": 400.0
+                            },
+                            "2": {
+                                "p_mw": 510.0
+                            }
+                        },
+                        "static_generator_dispatch_mw": {
+                            "0": {
+                                "p_mw": 70.0
+                            }
+                        },
+                        "slack_dispatch_mw": {
+                            "0": {
+                                "p_mw": 0.0
+                            }
+                        }
+                    },
+                    "time_s": 47.51386224599992,
+                    "stage_quality": {
+                        "raw": {
+                            "n_reads": 1000,
+                            "n_feasible": 82,
+                            "n_unique_states_decoded": 835,
+                            "feasible_pct": 8.2,
+                            "chosen_sample_energy": 20269.67595991387,
+                            "cost_of_lowest_energy_feasible": 20020.0,
+                            "lowest_cost_among_feasible": 19820.0
+                        },
+                        "final": {
+                            "n_reads": 1000,
+                            "n_feasible": 1000,
+                            "n_unique_states_decoded": 565,
+                            "feasible_pct": 100.0,
+                            "chosen_sample_energy": 18443.639636955064,
+                            "cost_of_lowest_energy_feasible": 18430.0,
+                            "lowest_cost_among_feasible": 18430.0
+                        }
+                    },
+                    "chain_break_fraction_raw": 0.14635714285714285,
+                    "sampler_stats": {
+                        "selected_stage": "logical",
+                        "chosen_sample_energy": 18443.639636955064,
+                        "mean_chain_break_fraction_raw": 0.14635714285714285
+                    },
+                    "hardware_metrics": {
+                        "logical_qubits": 42,
+                        "physical_qubits": 165,
+                        "max_chain_length": 5,
+                        "mean_chain_length": 3.9285714285714284
+                    },
+                    "embedding_exploration": {
+                        "source_graph": {
+                            "n_vars": 42,
+                            "n_edges": 806,
+                            "density": 0.9361207897793263
+                        },
+                        "target": "ideal_zephyr_Z(12,4): 4800 qubits, 45864 couplers, 9600 coupling groups",
+                        "chosen": "minorminer_seed0",
+                        "attempts": [
+                            {
+                                "label": "clique",
+                                "method": "clique",
+                                "seed": null,
+                                "ok": true,
+                                "stats": {
+                                    "logical": 42,
+                                    "physical": 210,
+                                    "max_chain": 5,
+                                    "min_chain": 5,
+                                    "mean_chain": 5.0,
+                                    "hist": {
+                                        "5": 42
+                                    }
+                                },
+                                "seconds": 0.05866625900125655
+                            },
+                            {
+                                "label": "minorminer_seed0",
+                                "method": "minorminer",
+                                "seed": 0,
+                                "ok": true,
+                                "stats": {
+                                    "logical": 42,
+                                    "physical": 165,
+                                    "max_chain": 5,
+                                    "min_chain": 3,
+                                    "mean_chain": 3.9285714285714284,
+                                    "hist": {
+                                        "3": 12,
+                                        "4": 21,
+                                        "5": 9
+                                    }
+                                },
+                                "seconds": 10.362482888000159
+                            },
+                            {
+                                "label": "minorminer_seed1",
+                                "method": "minorminer",
+                                "seed": 1,
+                                "ok": true,
+                                "stats": {
+                                    "logical": 42,
+                                    "physical": 203,
+                                    "max_chain": 7,
+                                    "min_chain": 3,
+                                    "mean_chain": 4.833333333333333,
+                                    "hist": {
+                                        "3": 2,
+                                        "4": 13,
+                                        "5": 18,
+                                        "6": 8,
+                                        "7": 1
+                                    }
+                                },
+                                "seconds": 2.933339844999864
+                            },
+                            {
+                                "label": "minorminer_seed2",
+                                "method": "minorminer",
+                                "seed": 2,
+                                "ok": true,
+                                "stats": {
+                                    "logical": 42,
+                                    "physical": 190,
+                                    "max_chain": 7,
+                                    "min_chain": 3,
+                                    "mean_chain": 4.523809523809524,
+                                    "hist": {
+                                        "3": 3,
+                                        "4": 21,
+                                        "5": 13,
+                                        "6": 3,
+                                        "7": 2
+                                    }
+                                },
+                                "seconds": 4.206976266999845
+                            }
+                        ]
+                    },
+                    "emulator_digest": {
+                        "scale_min": 2.9654466309157958e-05,
+                        "scale_max": 2.9654466309157958e-05,
+                        "num_programming_cycles": 10
+                    }
+                },
+                {
+                    "seed": 314,
+                    "file": "sqa_sa_freezeout_dc_ptdf_enc_bounded_prec_10.0_h6704b3ff_seed314.json",
+                    "status": "Success",
+                    "usable": true,
+                    "cost_eur_per_hr": 18430.0,
+                    "is_feasible": true,
+                    "tolerance_mw": 10.0,
+                    "raw_imbalance_mw": 0.0,
+                    "max_line_violation_mw": 0.0,
+                    "max_line_loading_percent": 95.36801111083564,
+                    "dispatch_mw": {
+                        "generator_dispatch_mw": {
+                            "0": {
+                                "p_mw": 20.0
+                            },
+                            "1": {
+                                "p_mw": 400.0
+                            },
+                            "2": {
+                                "p_mw": 510.0
+                            }
+                        },
+                        "static_generator_dispatch_mw": {
+                            "0": {
+                                "p_mw": 70.0
+                            }
+                        },
+                        "slack_dispatch_mw": {
+                            "0": {
+                                "p_mw": 0.0
+                            }
+                        }
+                    },
+                    "time_s": 44.81857454400051,
+                    "stage_quality": {
+                        "raw": {
+                            "n_reads": 1000,
+                            "n_feasible": 78,
+                            "n_unique_states_decoded": 850,
+                            "feasible_pct": 7.8,
+                            "chosen_sample_energy": 21330.578001962,
+                            "cost_of_lowest_energy_feasible": 20240.0,
+                            "lowest_cost_among_feasible": 19860.0
+                        },
+                        "final": {
+                            "n_reads": 1000,
+                            "n_feasible": 1000,
+                            "n_unique_states_decoded": 555,
+                            "feasible_pct": 100.0,
+                            "chosen_sample_energy": 18443.639636955064,
+                            "cost_of_lowest_energy_feasible": 18430.0,
+                            "lowest_cost_among_feasible": 18380.0
+                        }
+                    },
+                    "chain_break_fraction_raw": 0.1488809523809524,
+                    "sampler_stats": {
+                        "selected_stage": "logical",
+                        "chosen_sample_energy": 18443.639636955064,
+                        "mean_chain_break_fraction_raw": 0.1488809523809524
+                    },
+                    "hardware_metrics": {
+                        "logical_qubits": 42,
+                        "physical_qubits": 165,
+                        "max_chain_length": 5,
+                        "mean_chain_length": 3.9285714285714284
+                    },
+                    "embedding_exploration": {
+                        "source_graph": {
+                            "n_vars": 42,
+                            "n_edges": 806,
+                            "density": 0.9361207897793263
+                        },
+                        "target": "ideal_zephyr_Z(12,4): 4800 qubits, 45864 couplers, 9600 coupling groups",
+                        "chosen": "minorminer_seed0",
+                        "attempts": [
+                            {
+                                "label": "clique",
+                                "method": "clique",
+                                "seed": null,
+                                "ok": true,
+                                "stats": {
+                                    "logical": 42,
+                                    "physical": 210,
+                                    "max_chain": 5,
+                                    "min_chain": 5,
+                                    "mean_chain": 5.0,
+                                    "hist": {
+                                        "5": 42
+                                    }
+                                },
+                                "seconds": 0.029796598000757513
+                            },
+                            {
+                                "label": "minorminer_seed0",
+                                "method": "minorminer",
+                                "seed": 0,
+                                "ok": true,
+                                "stats": {
+                                    "logical": 42,
+                                    "physical": 165,
+                                    "max_chain": 5,
+                                    "min_chain": 3,
+                                    "mean_chain": 3.9285714285714284,
+                                    "hist": {
+                                        "3": 12,
+                                        "4": 21,
+                                        "5": 9
+                                    }
+                                },
+                                "seconds": 8.467436912000267
+                            },
+                            {
+                                "label": "minorminer_seed1",
+                                "method": "minorminer",
+                                "seed": 1,
+                                "ok": true,
+                                "stats": {
+                                    "logical": 42,
+                                    "physical": 203,
+                                    "max_chain": 7,
+                                    "min_chain": 3,
+                                    "mean_chain": 4.833333333333333,
+                                    "hist": {
+                                        "3": 2,
+                                        "4": 13,
+                                        "5": 18,
+                                        "6": 8,
+                                        "7": 1
+                                    }
+                                },
+                                "seconds": 3.3168618319996312
+                            },
+                            {
+                                "label": "minorminer_seed2",
+                                "method": "minorminer",
+                                "seed": 2,
+                                "ok": true,
+                                "stats": {
+                                    "logical": 42,
+                                    "physical": 190,
+                                    "max_chain": 7,
+                                    "min_chain": 3,
+                                    "mean_chain": 4.523809523809524,
+                                    "hist": {
+                                        "3": 3,
+                                        "4": 21,
+                                        "5": 13,
+                                        "6": 3,
+                                        "7": 2
+                                    }
+                                },
+                                "seconds": 4.08919208000043
+                            }
+                        ]
+                    },
+                    "emulator_digest": {
+                        "scale_min": 2.9654466309157958e-05,
+                        "scale_max": 2.9654466309157958e-05,
+                        "num_programming_cycles": 10
+                    }
+                },
+                {
+                    "seed": 2,
+                    "file": "sqa_sa_freezeout_dc_ptdf_enc_bounded_prec_10.0_h30f51f95_seed2.json",
+                    "status": "Success",
+                    "usable": true,
+                    "cost_eur_per_hr": 18280.0,
+                    "is_feasible": true,
+                    "tolerance_mw": 10.0,
+                    "raw_imbalance_mw": 0.0,
+                    "max_line_violation_mw": 0.0,
+                    "max_line_loading_percent": 96.23866622845242,
+                    "dispatch_mw": {
+                        "generator_dispatch_mw": {
+                            "0": {
+                                "p_mw": 20.0
+                            },
+                            "1": {
+                                "p_mw": 390.0
+                            },
+                            "2": {
+                                "p_mw": 510.0
+                            }
+                        },
+                        "static_generator_dispatch_mw": {
+                            "0": {
+                                "p_mw": 80.0
+                            }
+                        },
+                        "slack_dispatch_mw": {
+                            "0": {
+                                "p_mw": 0.0
+                            }
+                        }
+                    },
+                    "time_s": 54.93498857400118,
+                    "stage_quality": {
+                        "raw": {
+                            "n_reads": 1000,
+                            "n_feasible": 92,
+                            "n_unique_states_decoded": 856,
+                            "feasible_pct": 9.2,
+                            "chosen_sample_energy": 20269.67595991387,
+                            "cost_of_lowest_energy_feasible": 20020.0,
+                            "lowest_cost_among_feasible": 19860.0
+                        },
+                        "final": {
+                            "n_reads": 1000,
+                            "n_feasible": 1000,
+                            "n_unique_states_decoded": 575,
+                            "feasible_pct": 100.0,
+                            "chosen_sample_energy": 18386.986320975273,
+                            "cost_of_lowest_energy_feasible": 18280.0,
+                            "lowest_cost_among_feasible": 18280.0
+                        }
+                    },
+                    "chain_break_fraction_raw": 0.15121428571428572,
+                    "sampler_stats": {
+                        "selected_stage": "logical",
+                        "chosen_sample_energy": 18386.986320975273,
+                        "mean_chain_break_fraction_raw": 0.15121428571428572
+                    },
+                    "hardware_metrics": {
+                        "logical_qubits": 42,
+                        "physical_qubits": 165,
+                        "max_chain_length": 5,
+                        "mean_chain_length": 3.9285714285714284
+                    },
+                    "embedding_exploration": {
+                        "source_graph": {
+                            "n_vars": 42,
+                            "n_edges": 806,
+                            "density": 0.9361207897793263
+                        },
+                        "target": "ideal_zephyr_Z(12,4): 4800 qubits, 45864 couplers, 9600 coupling groups",
+                        "chosen": "minorminer_seed0",
+                        "attempts": [
+                            {
+                                "label": "clique",
+                                "method": "clique",
+                                "seed": null,
+                                "ok": true,
+                                "stats": {
+                                    "logical": 42,
+                                    "physical": 210,
+                                    "max_chain": 5,
+                                    "min_chain": 5,
+                                    "mean_chain": 5.0,
+                                    "hist": {
+                                        "5": 42
+                                    }
+                                },
+                                "seconds": 0.022737287001291406
+                            },
+                            {
+                                "label": "minorminer_seed0",
+                                "method": "minorminer",
+                                "seed": 0,
+                                "ok": true,
+                                "stats": {
+                                    "logical": 42,
+                                    "physical": 165,
+                                    "max_chain": 5,
+                                    "min_chain": 3,
+                                    "mean_chain": 3.9285714285714284,
+                                    "hist": {
+                                        "3": 12,
+                                        "4": 21,
+                                        "5": 9
+                                    }
+                                },
+                                "seconds": 7.027648691999275
+                            },
+                            {
+                                "label": "minorminer_seed1",
+                                "method": "minorminer",
+                                "seed": 1,
+                                "ok": true,
+                                "stats": {
+                                    "logical": 42,
+                                    "physical": 203,
+                                    "max_chain": 7,
+                                    "min_chain": 3,
+                                    "mean_chain": 4.833333333333333,
+                                    "hist": {
+                                        "3": 2,
+                                        "4": 13,
+                                        "5": 18,
+                                        "6": 8,
+                                        "7": 1
+                                    }
+                                },
+                                "seconds": 3.157538478999413
+                            },
+                            {
+                                "label": "minorminer_seed2",
+                                "method": "minorminer",
+                                "seed": 2,
+                                "ok": true,
+                                "stats": {
+                                    "logical": 42,
+                                    "physical": 190,
+                                    "max_chain": 7,
+                                    "min_chain": 3,
+                                    "mean_chain": 4.523809523809524,
+                                    "hist": {
+                                        "3": 3,
+                                        "4": 21,
+                                        "5": 13,
+                                        "6": 3,
+                                        "7": 2
+                                    }
+                                },
+                                "seconds": 4.4764959100011765
+                            }
+                        ]
+                    },
+                    "emulator_digest": {
+                        "scale_min": 2.9654466309157958e-05,
+                        "scale_max": 2.9654466309157958e-05,
+                        "num_programming_cycles": 10
+                    }
+                },
+                {
+                    "seed": 18112003,
+                    "file": "sqa_sa_freezeout_dc_ptdf_enc_bounded_prec_10.0_hb17ac58e_seed18112003.json",
+                    "status": "Success",
+                    "usable": true,
+                    "cost_eur_per_hr": 18380.0,
+                    "is_feasible": true,
+                    "tolerance_mw": 10.0,
+                    "raw_imbalance_mw": 0.0,
+                    "max_line_violation_mw": 0.0,
+                    "max_line_loading_percent": 95.83449660207667,
+                    "dispatch_mw": {
+                        "generator_dispatch_mw": {
+                            "0": {
+                                "p_mw": 20.0
+                            },
+                            "1": {
+                                "p_mw": 400.0
+                            },
+                            "2": {
+                                "p_mw": 520.0
+                            }
+                        },
+                        "static_generator_dispatch_mw": {
+                            "0": {
+                                "p_mw": 60.0
+                            }
+                        },
+                        "slack_dispatch_mw": {
+                            "0": {
+                                "p_mw": 0.0
+                            }
+                        }
+                    },
+                    "time_s": 46.771298431000105,
+                    "stage_quality": {
+                        "raw": {
+                            "n_reads": 1000,
+                            "n_feasible": 87,
+                            "n_unique_states_decoded": 866,
+                            "feasible_pct": 8.7,
+                            "chosen_sample_energy": 20333.861442437774,
+                            "cost_of_lowest_energy_feasible": 19990.0,
+                            "lowest_cost_among_feasible": 19860.0
+                        },
+                        "final": {
+                            "n_reads": 1000,
+                            "n_feasible": 1000,
+                            "n_unique_states_decoded": 580,
+                            "feasible_pct": 100.0,
+                            "chosen_sample_energy": 18380.904067213152,
+                            "cost_of_lowest_energy_feasible": 18380.0,
+                            "lowest_cost_among_feasible": 18290.0
+                        }
+                    },
+                    "chain_break_fraction_raw": 0.14745238095238095,
+                    "sampler_stats": {
+                        "selected_stage": "logical",
+                        "chosen_sample_energy": 18380.904067213152,
+                        "mean_chain_break_fraction_raw": 0.14745238095238095
+                    },
+                    "hardware_metrics": {
+                        "logical_qubits": 42,
+                        "physical_qubits": 165,
+                        "max_chain_length": 5,
+                        "mean_chain_length": 3.9285714285714284
+                    },
+                    "embedding_exploration": {
+                        "source_graph": {
+                            "n_vars": 42,
+                            "n_edges": 806,
+                            "density": 0.9361207897793263
+                        },
+                        "target": "ideal_zephyr_Z(12,4): 4800 qubits, 45864 couplers, 9600 coupling groups",
+                        "chosen": "minorminer_seed0",
+                        "attempts": [
+                            {
+                                "label": "clique",
+                                "method": "clique",
+                                "seed": null,
+                                "ok": true,
+                                "stats": {
+                                    "logical": 42,
+                                    "physical": 210,
+                                    "max_chain": 5,
+                                    "min_chain": 5,
+                                    "mean_chain": 5.0,
+                                    "hist": {
+                                        "5": 42
+                                    }
+                                },
+                                "seconds": 0.02332685800138279
+                            },
+                            {
+                                "label": "minorminer_seed0",
+                                "method": "minorminer",
+                                "seed": 0,
+                                "ok": true,
+                                "stats": {
+                                    "logical": 42,
+                                    "physical": 165,
+                                    "max_chain": 5,
+                                    "min_chain": 3,
+                                    "mean_chain": 3.9285714285714284,
+                                    "hist": {
+                                        "3": 12,
+                                        "4": 21,
+                                        "5": 9
+                                    }
+                                },
+                                "seconds": 7.253623950999099
+                            },
+                            {
+                                "label": "minorminer_seed1",
+                                "method": "minorminer",
+                                "seed": 1,
+                                "ok": true,
+                                "stats": {
+                                    "logical": 42,
+                                    "physical": 203,
+                                    "max_chain": 7,
+                                    "min_chain": 3,
+                                    "mean_chain": 4.833333333333333,
+                                    "hist": {
+                                        "3": 2,
+                                        "4": 13,
+                                        "5": 18,
+                                        "6": 8,
+                                        "7": 1
+                                    }
+                                },
+                                "seconds": 3.1002450640007737
+                            },
+                            {
+                                "label": "minorminer_seed2",
+                                "method": "minorminer",
+                                "seed": 2,
+                                "ok": true,
+                                "stats": {
+                                    "logical": 42,
+                                    "physical": 190,
+                                    "max_chain": 7,
+                                    "min_chain": 3,
+                                    "mean_chain": 4.523809523809524,
+                                    "hist": {
+                                        "3": 3,
+                                        "4": 21,
+                                        "5": 13,
+                                        "6": 3,
+                                        "7": 2
+                                    }
+                                },
+                                "seconds": 4.3542924800003675
+                            }
+                        ]
+                    },
+                    "emulator_digest": {
+                        "scale_min": 2.9654466309157958e-05,
+                        "scale_max": 2.9654466309157958e-05,
+                        "num_programming_cycles": 10
+                    }
+                },
+                {
+                    "seed": 1444,
+                    "file": "sqa_sa_freezeout_dc_ptdf_enc_bounded_prec_10.0_h54c9ef4f_seed1444.json",
+                    "status": "Success",
+                    "usable": true,
+                    "cost_eur_per_hr": 18220.0,
+                    "is_feasible": true,
+                    "tolerance_mw": 10.0,
+                    "raw_imbalance_mw": 0.0,
+                    "max_line_violation_mw": 0.0,
+                    "max_line_loading_percent": 96.70515171969345,
+                    "dispatch_mw": {
+                        "generator_dispatch_mw": {
+                            "0": {
+                                "p_mw": 30.0
+                            },
+                            "1": {
+                                "p_mw": 390.0
+                            },
+                            "2": {
+                                "p_mw": 520.0
+                            }
+                        },
+                        "static_generator_dispatch_mw": {
+                            "0": {
+                                "p_mw": 60.0
+                            }
+                        },
+                        "slack_dispatch_mw": {
+                            "0": {
+                                "p_mw": 0.0
+                            }
+                        }
+                    },
+                    "time_s": 49.63839028400071,
+                    "stage_quality": {
+                        "raw": {
+                            "n_reads": 1000,
+                            "n_feasible": 98,
+                            "n_unique_states_decoded": 862,
+                            "feasible_pct": 9.8,
+                            "chosen_sample_energy": 20330.015538343956,
+                            "cost_of_lowest_energy_feasible": 20130.0,
+                            "lowest_cost_among_feasible": 19870.0
+                        },
+                        "final": {
+                            "n_reads": 1000,
+                            "n_feasible": 1000,
+                            "n_unique_states_decoded": 548,
+                            "feasible_pct": 100.0,
+                            "chosen_sample_energy": 18237.36856788103,
+                            "cost_of_lowest_energy_feasible": 18220.0,
+                            "lowest_cost_among_feasible": 18220.0
+                        }
+                    },
+                    "chain_break_fraction_raw": 0.1472857142857143,
+                    "sampler_stats": {
+                        "selected_stage": "logical",
+                        "chosen_sample_energy": 18237.36856788103,
+                        "mean_chain_break_fraction_raw": 0.1472857142857143
+                    },
+                    "hardware_metrics": {
+                        "logical_qubits": 42,
+                        "physical_qubits": 165,
+                        "max_chain_length": 5,
+                        "mean_chain_length": 3.9285714285714284
+                    },
+                    "embedding_exploration": {
+                        "source_graph": {
+                            "n_vars": 42,
+                            "n_edges": 806,
+                            "density": 0.9361207897793263
+                        },
+                        "target": "ideal_zephyr_Z(12,4): 4800 qubits, 45864 couplers, 9600 coupling groups",
+                        "chosen": "minorminer_seed0",
+                        "attempts": [
+                            {
+                                "label": "clique",
+                                "method": "clique",
+                                "seed": null,
+                                "ok": true,
+                                "stats": {
+                                    "logical": 42,
+                                    "physical": 210,
+                                    "max_chain": 5,
+                                    "min_chain": 5,
+                                    "mean_chain": 5.0,
+                                    "hist": {
+                                        "5": 42
+                                    }
+                                },
+                                "seconds": 0.024946315999841318
+                            },
+                            {
+                                "label": "minorminer_seed0",
+                                "method": "minorminer",
+                                "seed": 0,
+                                "ok": true,
+                                "stats": {
+                                    "logical": 42,
+                                    "physical": 165,
+                                    "max_chain": 5,
+                                    "min_chain": 3,
+                                    "mean_chain": 3.9285714285714284,
+                                    "hist": {
+                                        "3": 12,
+                                        "4": 21,
+                                        "5": 9
+                                    }
+                                },
+                                "seconds": 7.294003775999954
+                            },
+                            {
+                                "label": "minorminer_seed1",
+                                "method": "minorminer",
+                                "seed": 1,
+                                "ok": true,
+                                "stats": {
+                                    "logical": 42,
+                                    "physical": 203,
+                                    "max_chain": 7,
+                                    "min_chain": 3,
+                                    "mean_chain": 4.833333333333333,
+                                    "hist": {
+                                        "3": 2,
+                                        "4": 13,
+                                        "5": 18,
+                                        "6": 8,
+                                        "7": 1
+                                    }
+                                },
+                                "seconds": 3.302190766999047
+                            },
+                            {
+                                "label": "minorminer_seed2",
+                                "method": "minorminer",
+                                "seed": 2,
+                                "ok": true,
+                                "stats": {
+                                    "logical": 42,
+                                    "physical": 190,
+                                    "max_chain": 7,
+                                    "min_chain": 3,
+                                    "mean_chain": 4.523809523809524,
+                                    "hist": {
+                                        "3": 3,
+                                        "4": 21,
+                                        "5": 13,
+                                        "6": 3,
+                                        "7": 2
+                                    }
+                                },
+                                "seconds": 4.451449336000223
+                            }
+                        ]
+                    },
+                    "emulator_digest": {
+                        "scale_min": 2.9654466309157958e-05,
+                        "scale_max": 2.9654466309157958e-05,
+                        "num_programming_cycles": 10
+                    }
+                }
+            ]
+        }
+    ]
+}

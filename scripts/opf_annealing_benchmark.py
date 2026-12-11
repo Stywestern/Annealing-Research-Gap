@@ -13,20 +13,28 @@ import os
 import platform
 import sys
 import time
-from zoneinfo import ZoneInfo
 import traceback
+from dataclasses import asdict
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pandapower.networks as pn
 from scipy.stats import binomtest
 
+if __name__ == "__main__" and not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 from homemade_grids.small_grids import extract_network_info
 
 from solvers.classical_ip_solver import ClassicalIPSolver
 from solvers.simulated_annealing_solver import SimulatedAnnealingSolver
 from solvers.exact_discrete_solver import ExactDiscreteSolver
-from solvers.simulated_quantum_annealing.emulated_qpu_solver import EmulatedQPUSolver
+from solvers.emulated_qpu_solver import EmulatedQPUSolver
+from solvers.qubo_formulator import FormulationConfig, QuboFormulator
+from solvers.simulated_quantum_annealing.emulator import EmulatedQPU
+from solvers.simulated_quantum_annealing.s1_hardware import Hardware, ProgrammingConfig, Schedule, DEFAULT_SCHEDULE_CSV
+from solvers.simulated_quantum_annealing.s3_samplers import SAFreezeout
 
 # Seeds for every stochastic step (logical SA, emulated QPU) when run_pipeline gets neither seed nor seeds.
 # Classical IP and the exact discrete solver are deterministic and run once.
@@ -44,7 +52,7 @@ _FINGERPRINT_IGNORE = {"temp.py", "demonstration.py"}
 #   2. Discrete exact  exact optimum of the discretised problem
 #   3. Logical SA      classical annealing on the QUBO, no hardware effects   (once per seed)
 #   4. Emulated QPU    hardware-aware emulation                              (once per seed)
-# 1->3 isolates the discretisation error, 3->2 the sampler's search error, 2->4 the hardware effects.
+# Compare the strict discrete reference to the continuous optimum, then compare sampled dispatches on the same grid.
 
 
 ###############################################################################################################
@@ -117,22 +125,24 @@ def _versions():
 
 
 def code_fingerprint(cls) -> dict:
-    """Hash of the source of a solver: the files of every class in its MRO plus all .py files next to its module
-    (covers the emulator's s1..s5 modules). Editing any of them changes the hash, so the cache cannot return a
-    payload produced by older code. Over-invalidates a little (any file in the folder counts)."""
+    """Hash solver sources and benchmark wiring, including the emulator components and schedule."""
     try:
-        files = set()
+        files = {os.path.abspath(__file__)}
         for c in cls.__mro__:
             f = inspect.getsourcefile(sys.modules[c.__module__]) if c is not object and c.__module__ in sys.modules else None
             if f:
                 files.add(os.path.abspath(f))
         own = inspect.getsourcefile(sys.modules[cls.__module__])
         files |= {os.path.abspath(p) for p in glob.glob(os.path.join(os.path.dirname(own), "*.py"))}
+        if cls is EmulatedQPUSolver:
+            directory = Path(inspect.getfile(EmulatedQPU)).parent
+            files.update(str(path) for path in directory.glob("*.py"))
+            files.add(str(Path(DEFAULT_SCHEDULE_CSV).resolve()))
         files = sorted(f for f in files if os.path.basename(f) not in _FINGERPRINT_IGNORE)
         h = hashlib.sha1()
         for f in files:
             h.update(os.path.basename(f).encode())
-            h.update(open(f, "rb").read())
+            h.update(Path(f).read_bytes())
         return {"hash": h.hexdigest()[:10], "files": [os.path.basename(f) for f in files]}
     except Exception as exc:
         return {"hash": "unavailable", "files": [], "error": repr(exc)}
@@ -141,32 +151,29 @@ def code_fingerprint(cls) -> dict:
 ###############################################################################################################
 #                                           Resolved configuration
 ###############################################################################################################
-# Every parameter a solver class accepts (from the __init__ signatures along its MRO) with its default. Unknown names raise. 
-# With complete=True, any parameter we did not write explicitly raises too, so no setting can change silently when a default changes inside a module.
+# Combine solver constructor defaults with the shared formulator dataclass for reports and cache keys.
 
 _REQUIRED = "<required>"
 
 
-def resolve_config(cls, cfg: dict, label: str, complete=True):
+def resolve_config(cls, cfg: dict, label: str):
     """Returns (resolved, explicitly_set_names)."""
-    params, open_ended = {}, False
+    params = {}
     chain = [c for c in cls.__mro__ if c is not object and "__init__" in vars(c)]
     for c in chain:
         for name, p in inspect.signature(c.__init__).parameters.items():
             if name == "self" or p.kind in (p.VAR_POSITIONAL, p.VAR_KEYWORD):
                 continue
             params.setdefault(name, _REQUIRED if p.default is p.empty else p.default)
-    open_ended = any(p.kind is p.VAR_KEYWORD for p in inspect.signature(chain[-1].__init__).parameters.values())
+    if issubclass(cls, QuboFormulator):
+        params.update(asdict(FormulationConfig()))
     unknown = sorted(set(cfg) - set(params))
-    if unknown and not open_ended:
-        raise ValueError(f"{label}: {cls.__name__} does not accept {unknown}. Accepted: {sorted(params)}")
     if unknown:
-        print(f"[Warning] {label}: {unknown} cannot be validated (open-ended **kwargs)")
-    if complete:
-        missing = sorted(set(params) - set(cfg) - {"seed"})
-        if missing:
-            raise ValueError(f"{label}: settings not written explicitly in the config templates: {missing}")
-    return {**params, **cfg}, sorted(cfg)
+        raise ValueError(f"{label}: {cls.__name__} does not accept {unknown}. Accepted: {sorted(params)}")
+    resolved = {**params, **cfg}
+    if issubclass(cls, QuboFormulator) and resolved["feasibility_tol_mw"] is None:
+        resolved["feasibility_tol_mw"] = resolved["mw_precision"]
+    return resolved, sorted(cfg)
 
 
 def print_config(title, resolved, explicit, seed_note=None):
@@ -293,8 +300,9 @@ def _run_step(label, output_dir, stem, signature, problem_parameters, solve_fn, 
 # Looks for each requested setting (same name, or a known alias) anywhere in the payload metadata.
 # Found but different -> mismatch (the solver used something else: a module bug). Not found -> not reported.
 
-_ALIASES = {"dac_bits": ("dac_resolution_bits",), "num_sweeps": ("num_sweeps_per_read",),
-            "num_reads": ("num_reads_requested",)}
+_ALIASES = {"num_sweeps": ("num_sweeps_per_read",), "num_reads": ("num_reads_requested",),
+            "feasibility_tol_mw": ("tolerance_mw",), "postprocess": ("selected_stage",),
+            "seed": ("explicit_seed",)}
 
 
 def _flatten(o, out=None, depth=0):
@@ -337,7 +345,7 @@ def print_audit(audits):
     if not bad:
         print("No mismatches between requested and reported settings.")
     never = sorted({n for a in audits.values() for n in a["not_reported"]})
-    print("Never reported back by any module (cannot be verified): " + (", ".join(never) or "none"))
+    print("Settings missing from at least one applicable solver report: " + (", ".join(never) or "none"))
 
 
 ###############################################################################################################
@@ -362,8 +370,7 @@ def _lean_record(seed, payload, filename):
     """The useful part of one run. The full payload stays in its own per-seed file."""
     sol, meta, feas = _solution(payload), _metadata(payload), _feas(payload)
     stq, stats = _stage_quality(meta)
-    flat = _flatten(meta.get("emulator") or {})
-    digest = {k: flat[k][0] for k in ("thermal_resolution", "chain_breaks") if k in flat}
+    emulator = meta.get("emulator") or {}
     return {
         "seed": seed, "file": os.path.basename(filename) if filename else None,
         "status": _status(payload), "usable": _usable(payload),
@@ -376,8 +383,8 @@ def _lean_record(seed, payload, filename):
         "stage_quality": stq, "chain_break_fraction_raw": _chain_break(stats),
         "sampler_stats": {k: v for k, v in stats.items() if k != "stage_quality"},
         "hardware_metrics": meta.get("hardware_metrics"),
-        "embedding_exploration": meta.get("embedding_exploration"),
-        "emulator_digest": {k: digest[k] for k in ("mapping", "thermal_resolution", "chain_breaks") if k in digest} or None}
+        "embedding_exploration": emulator.get("embedding_search"),
+        "emulator_digest": {k: emulator[k] for k in ("scale_min", "scale_max", "num_programming_cycles") if k in emulator} or None}
 
 
 def _group_summary(title, runs, resolved, formulator_keys, refs):
@@ -407,7 +414,7 @@ def _group_summary(title, runs, resolved, formulator_keys, refs):
             "chain_break_fraction_raw": _stats([r["chain_break_fraction_raw"] for r in recs]),
             "time_s": _stats([r["time_s"] for r in recs]),
             "stages": stages,
-            "distinct_embeddings_across_runs": len({_dumps(r["hardware_metrics"]) for r in recs})},   # 1 = same embedding every run
+            "distinct_hardware_footprints": len({_dumps(r["hardware_metrics"]) for r in recs if r["hardware_metrics"]})},
         "runs": recs}
 
 
@@ -435,7 +442,7 @@ def save_performance_report(output_dir, grid_name, net_id, seeds, pipeline, form
         "created_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
         "grid": grid_name, "network_fingerprint": net_id, "seeds": list(seeds), "pipeline": pipeline,
         "formulator_settings": formulator_resolved,
-        "problem": {k: comp.get(k) for k in ("formulation", "encoding", "quantum_domain_qubo", "hardware_limits", "penalties", "variables")},
+        "problem": comp,
         "references": {
             "classical_ip": {"status": _status(ip), "cost_eur_per_hr": _cost(ip)},
             "discrete_exact_primary": {"status": _status(ex), "cost_eur_per_hr": _cost(ex),
@@ -483,8 +490,8 @@ def print_execution_summary(payloads: dict, config: dict = None):
             comp, hw = meta.get("problem_complexity") or {}, meta.get("hardware_metrics") or {}
             stq, stats = _stage_quality(meta)
             qd = comp.get("quantum_domain_qubo") or {}
-            dr = (comp.get("hardware_limits") or {}).get("ising_dynamic_range")
-            zeroed, prog_dr = hw.get("problem_J_zeroed_pct"), hw.get("dynamic_range_programmed")
+            dr = comp.get("coefficient_statistics", {}).get("ising", {}).get("combined", {}).get("range")
+            emu = meta.get("emulator") or {}
             pct = lambda v, s: "N/A" if v is None else format(v, s) + "%"
             cb = _chain_break(stats)
             rows_hw.append({
@@ -493,7 +500,7 @@ def print_execution_summary(payloads: dict, config: dict = None):
                 "L-Qubits": qd.get("total_logical_qubits", "N/A"),
                 "P-Qubits": hw.get("physical_qubits", "N/A"), "Max-Chain": hw.get("max_chain_length", "N/A"),
                 "Density": pct(qd.get("density_percent"), ".1f"), "Dyn-Range": _fmt(dr, ",.1f"),
-                "J-Zeroed": pct(zeroed, ".1f"), "Prog-DR": _fmt(prog_dr, ".1f"),
+                "Min scale": _fmt(emu.get("scale_min"), ".3g"), "Max scale": _fmt(emu.get("scale_max"), ".3g"),
                 "Chain-Break": pct(None if cb is None else cb * 100, ".3f"),
                 "Raw Feas%": _fmt((stq.get("raw") or {}).get("feasible_pct"), ".1f"),
                 "Final Feas%": _fmt((stq.get("final") or {}).get("feasible_pct"), ".1f"),
@@ -506,7 +513,7 @@ def print_execution_summary(payloads: dict, config: dict = None):
     for name, payload in payloads.items():
         strict = (((_metadata(payload).get("algorithmic_metrics") or {}).get("solver_stats") or {}).get("strict_reference"))
         if name.startswith("Discrete Exact") and strict is not None:
-            print(f"  {name} strict reference: {json.dumps(strict, default=_json_default)[:300]}")
+            print(f"  {name} strict reference: {strict.get('verdict')}, cost = {_fmt(strict.get('decoded_cost'), '.2f')} EUR/h")
     print("\n" + " QUBO COMPLEXITY & HARDWARE METRICS ".center(110, "-"))
     print(pd.DataFrame(rows_hw).to_string(index=False) if rows_hw else "No QUBO solvers executed.")
     print("=" * 110 + "\n")
@@ -534,8 +541,9 @@ def run_pipeline(formulator_config, pristine_net, num_reads=500, num_sweeps=2000
                  seed=None, seeds=None, cache="match", output_root="output", emulator_tag=None):
     """
     formulator_config : QuboFormulator options shared by the exact, logical-SA and emulator steps.
-    emulator_config / sa_config / exact_config : the remaining arguments of each solver. Every __init__ parameter
-                        must be written explicitly (the run raises otherwise); 'seed' is set only here.
+    emulator_config : adapter settings plus optional programming (ProgrammingConfig fields),
+                      sampler_options (SAFreezeout fields) and relative_chain_multiplier.
+    sa_config / exact_config : optional solver overrides. Omitted values use their class defaults.
     seed / seeds      : seed=int -> one run; seeds=[...] -> those seeds; both None -> DEFAULT_SEEDS.
     cache             : "match" reuse a payload only if configuration AND solver code are unchanged;
                         "any" reuse any file with the same hashed name; "off" always re-run.
@@ -577,13 +585,22 @@ def run_pipeline(formulator_config, pristine_net, num_reads=500, num_sweeps=2000
     ip_args = {"formulation": "dc"}
     exact_args = {**formulator_config, **exact_config}
     sa_base = {**formulator_config, "num_reads": num_reads, "num_sweeps": num_sweeps, **sa_config}
-    emu_base = {**formulator_config, "num_reads": num_reads, "num_sweeps": num_sweeps, "sampler": "sa", **emulator_config}
-    sampler_name = emu_base["sampler"]
+    programming = ProgrammingConfig(**emulator_config.pop("programming", {}))
+    sampler_options = {"num_sweeps": num_sweeps, **emulator_config.pop("sampler_options", {})}
+    multiplier = emulator_config.pop("relative_chain_multiplier", None)
+    device_config = {"programming": asdict(programming), "sampler_options": sampler_options,
+                     "relative_chain_multiplier": multiplier}
+    if "qpu" in emulator_config:
+        raise ValueError("Configure the benchmark device through programming and sampler_options")
+    emu_base = {**formulator_config, "num_reads": num_reads, **emulator_config}
+    sampler_name = "sa_freezeout"
 
-    res_ip, ex_ip = resolve_config(ClassicalIPSolver, ip_args, "Classical IP", complete=False)
+    res_ip, ex_ip = resolve_config(ClassicalIPSolver, ip_args, "Classical IP")
     res_ex, ex_ex = resolve_config(ExactDiscreteSolver, exact_args, "Discrete Exact")
     res_sa, ex_sa = resolve_config(SimulatedAnnealingSolver, {**sa_base, "seed": seed_list[0]}, "Logical SA")
     res_em, ex_em = resolve_config(EmulatedQPUSolver, {**emu_base, "seed": seed_list[0]}, "Emulated QPU")
+    res_em.pop("qpu")
+    res_em.update(device_config)
     seed_note = f"per run: {seed_list}"
 
     #for title, r, e, note in (("Classical IP", res_ip, ex_ip, None), ("Discrete Exact", res_ex, ex_ex, None),
@@ -599,12 +616,29 @@ def run_pipeline(formulator_config, pristine_net, num_reads=500, num_sweeps=2000
     runs = {"sa": {}, "emu": {}}
 
     def step(label, stem, kind, solver_cls, args, code_key, *, seed=None, tag=None):
-        resolved, _ = resolve_config(solver_cls, args, label, complete=False)
+        resolved, _ = resolve_config(solver_cls, args, label)
+        if solver_cls is EmulatedQPUSolver:
+            resolved.pop("qpu")
+            resolved.update(device_config)
+
+        def solve():
+            net = copy.deepcopy(net0)
+            if solver_cls is EmulatedQPUSolver:
+                hardware = Hardware.ideal_zephyr()
+                sampler = SAFreezeout(hardware, Schedule.from_csv(), **sampler_options)
+                qpu = EmulatedQPU(hardware=hardware, programming=programming, sampler=sampler, seed=seed)
+                return solver_cls(qpu=qpu, **args).solve_opf(net, relative_chain_multiplier=multiplier)
+            return solver_cls(**args).solve_opf(net)
+
         payloads[label], files[label] = _run_step(
             label, output_dir, stem,
             {"step": kind, "network": net_id, "config": resolved, "code": fp[code_key]["hash"], "versions": ver},
-            problem_parameters, lambda: solver_cls(**args).solve_opf(copy.deepcopy(net0)), cache, seed=seed, tag=tag)
-        audits[label] = audit_settings(resolved, payloads[label])
+            problem_parameters, solve, cache, seed=seed, tag=tag)
+        requested = dict(resolved)
+        if solver_cls is EmulatedQPUSolver:
+            requested.update(requested.pop("programming"))
+            requested.update(requested.pop("sampler_options"))
+        audits[label] = audit_settings(requested, payloads[label])
         return payloads[label], files[label]
 
     # ---- deterministic steps (once) --------------------------------------------------------------------------------
@@ -621,11 +655,11 @@ def run_pipeline(formulator_config, pristine_net, num_reads=500, num_sweeps=2000
     # ---- reports ---------------------------------------------------------------------------------------------------
     refs = {"classical_ip_cost": _cost(payloads["Classical IP (dc)"]) if _usable(payloads["Classical IP (dc)"]) else None,
             "discrete_exact_cost": _cost(payloads[f"Discrete Exact ({form_type})"]) if _usable(payloads[f"Discrete Exact ({form_type})"]) else None}
-    fkeys = set(formulator_config)
+    fkeys = set(asdict(FormulationConfig()))
     groups = [_group_summary(f"Logical SA ({form_type})", runs["sa"], res_sa, fkeys, refs),
               _group_summary(f"Emulated QPU ({sampler_name.upper()})", runs["emu"], res_em, fkeys, refs)]
 
-    print_execution_summary(payloads, formulator_config)
+    print_execution_summary(payloads, res_ex)
     print_seed_aggregate(groups)
     print_audit(audits)
 
@@ -633,12 +667,12 @@ def run_pipeline(formulator_config, pristine_net, num_reads=500, num_sweeps=2000
     pipeline = {"num_reads": num_reads, "num_sweeps": num_sweeps, "cache": cache}
     perf_path = save_performance_report(
         output_dir, grid_name, net_id, seed_list, pipeline, {k: v for k, v in res_em.items() if k in fkeys}, payloads, groups,
-        {"sa": no_seed(res_sa), "emu": no_seed(res_em), "code": fp, "versions": ver, "network": net_id}, tag)
+        {"ip": res_ip, "exact": res_ex, "sa": no_seed(res_sa), "emu": no_seed(res_em), "code": fp, "versions": ver, "network": net_id}, tag)
 
-    stamp = datetime.datetime.now(ZoneInfo("Europe/Istanbul")).strftime("%H:%M:%S")
-    report_path = os.path.join(output_dir, f"run_report_{tag}_{stamp}.json")
+    stamp = datetime.datetime.now(datetime.timezone.utc)
+    report_path = os.path.join(output_dir, f"run_report_{tag}_{stamp:%Y%m%dT%H%M%S%fZ}.json")
     save_payload({
-        "created_utc": stamp, "grid": grid_name, "network_fingerprint": net_id, "seeds": seed_list,
+        "created_utc": stamp.isoformat(), "grid": grid_name, "network_fingerprint": net_id, "seeds": seed_list,
         "pipeline": {**pipeline, "emulator_tag": emulator_tag},
         "resolved_configs": {"classical_ip": res_ip, "discrete_exact": res_ex,
                              "logical_sa": {**res_sa, "seed": seed_note}, "emulator": {**res_em, "seed": seed_note}},
@@ -646,7 +680,7 @@ def run_pipeline(formulator_config, pristine_net, num_reads=500, num_sweeps=2000
         "files": files, "performance_report": perf_path,
         "settings_audit_problems": {
             "mismatches": {k: a["mismatched"] for k, a in audits.items() if a["mismatched"]},
-            "never_reported_by_modules": sorted({n for a in audits.values() for n in a["not_reported"]})}}, report_path)
+            "not_reported_by_solver": {k: a["not_reported"] for k, a in audits.items() if a["not_reported"]}}}, report_path)
     print(f"Run report: {report_path}")
     print(f"Pipeline time: {time.time() - t_pipeline:.1f} s")
     return payloads
@@ -660,7 +694,7 @@ if __name__ == "__main__":
     NUM_READS = 1000
     NUM_SWEEPS = 10000
 
-    # Every parameter of each solver must be written here; the run raises if one is missing.
+    # Shared experiment settings. Unspecified options follow the solver defaults.
     FORMULATOR_CONFIG = {                                        # shared by exact / logical SA / emulator
         "formulation": "dc_ptdf", "encoding": "bounded", "mw_precision": 10.0,
         "angle_precision": None,
@@ -672,7 +706,7 @@ if __name__ == "__main__":
         "smart_slack_side": True, "slack_precision_factor": 1.0,
         "tighten_bounds": True, "presolve_line_screen": True,
         "decode_with_full_ptdf": True, "snap_weights": True,
-        "ext_fallback_mult": 2.0, "risk_noise_frac": 0.03125,
+        "ext_fallback_mult": 2.0,
         "theta_smart_slack": True, "single_reference_angle": True, "bounded_mu": 8,
     }
     SA_CONFIG = {"max_decode": None, "postprocess": None, "sampler_kwargs": None}
@@ -681,15 +715,10 @@ if __name__ == "__main__":
                     "compute_strict": True, "balance_tol_mw": None, "line_tol_mw": None}
     
     EMULATOR_CONFIG = {
-        "hardware_profile": None,                                # None = wrapper default (Z12)
-        "sampler": "sa", "postprocess": "logical",
-        "dac_bits": 5, "ice_sigma_h": 0.01, "ice_sigma_j": 0.01, "use_extended_j": True,
+        "postprocess": "logical",
+        "programming": {"dac_step_h": 0.01, "dac_step_j": 0.005, "ice_sigma_h": 0.01, "ice_sigma_j": 0.01},
         "reads_per_programming": 100, "chain_break_method": "majority",
         "relative_chain_multiplier": 1.0,
-        "embedding_methods": ["clique", "minorminer"], "embedding_seeds": [0, 1, 2],
-        "embedding_timeout": 240.0, "embedding_select_key": ["physical", "max_chain"],
-        "include_emulator_record": True,
-        "sampler_kwargs": None, "emulator_kwargs": None, "sample_kwargs": None,
     }
 
     # seed=None -> DEFAULT_SEEDS (top of the file); seed=11 -> one run; seeds=[1, 2] -> those seeds.

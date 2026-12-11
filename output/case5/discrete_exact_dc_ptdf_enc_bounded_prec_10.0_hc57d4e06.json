@@ -1,0 +1,430 @@
+{
+    "problem_parameters": {
+        "network_name": "case5",
+        "topology": {
+            "buses": 5,
+            "branches": 6,
+            "lines": 6,
+            "trafos": 0,
+            "is_connected": true
+        },
+        "dispatchable_assets": {
+            "total_count": 4,
+            "generators": 3,
+            "external_grids": 1,
+            "capacity_max_mw": 1360.0,
+            "capacity_min_mw": 0.0
+        },
+        "demand": {
+            "load_count": 3,
+            "total_load_mw": 1000.0,
+            "static_gen_mw": 170.0,
+            "net_active_demand_mw": 830.0
+        },
+        "feasibility_precheck": {
+            "capacity_sufficient": true
+        },
+        "linear_costs_eur_per_mw": {
+            "gen_0": 14.0,
+            "sgen_0": 15.0,
+            "gen_1": 30.0,
+            "ext_grid_0": 40.0,
+            "gen_2": 10.0
+        }
+    },
+    "opf_results": {
+        "solution": {
+            "cost_eur_per_hr": 16910.0,
+            "generator_dispatch_mw": {
+                "0": {
+                    "p_mw": 40.0
+                },
+                "1": {
+                    "p_mw": 60.0
+                },
+                "2": {
+                    "p_mw": 590.0
+                }
+            },
+            "static_generator_dispatch_mw": {
+                "0": {
+                    "p_mw": 150.0
+                }
+            },
+            "slack_dispatch_mw": {
+                "0": {
+                    "p_mw": 160.0
+                }
+            },
+            "grid_state": {
+                "max_line_loading_percent": 104.136,
+                "max_voltage_pu": 1.0,
+                "min_voltage_pu": 1.0,
+                "feasibility": {
+                    "raw_imbalance_mw": 0.0,
+                    "cost_raw_dispatch_eur": 16910.0,
+                    "max_line_violation_mw": 9.92596309816895,
+                    "line_flows_mw": {
+                        "line_0": 357.4974820385416,
+                        "line_1": 172.57655486328795,
+                        "line_2": -340.0740369018297,
+                        "line_3": 57.49748203854158,
+                        "line_4": -182.5025179614584,
+                        "line_5": -249.9259630981705
+                    },
+                    "bus_angles_rad": {
+                        "0": 0.05246327267843954,
+                        "1": -0.047993519774390654,
+                        "2": -0.054203247834553145,
+                        "3": 0.0,
+                        "4": 0.07422801104015664
+                    },
+                    "tolerance_mw": 10.0,
+                    "total_load_mw": 1000.0,
+                    "total_generation_mw": 1000.0,
+                    "raw_feasible": true,
+                    "reported_feasible": true,
+                    "encoded_state_feasible": null,
+                    "is_feasible": true,
+                    "balance_tol_mw": 10.0,
+                    "line_tol_mw": 10.0
+                }
+            }
+        },
+        "metadata": {
+            "status": "Success",
+            "solver_name": "highs_milp_discrete_exact_dc_ptdf",
+            "execution_time_seconds": {
+                "total": 0.2139,
+                "formulation_cpu": 0.0294,
+                "model_build_cpu": 0.0002,
+                "solve_cpu_milp": 0.184,
+                "decoding_cpu": 0.0003
+            },
+            "problem_complexity": {
+                "formulation": "dc_ptdf",
+                "encoding": "bounded",
+                "quantum_domain_qubo": {
+                    "total_logical_qubits": 42,
+                    "bits_by_group": {
+                        "gen": 21,
+                        "sgen": 5,
+                        "ext_grid": 5,
+                        "bus": 0,
+                        "slack_lines": 11
+                    },
+                    "num_interactions": 806,
+                    "density_percent": 93.61207897793264
+                },
+                "coefficient_statistics": {
+                    "qubo": {
+                        "linear": {
+                            "count": 42,
+                            "min_abs": 18558.75351825768,
+                            "max_abs": 1003914.0085390953,
+                            "range": 54.093827344140735
+                        },
+                        "quadratic": {
+                            "count": 806,
+                            "min_abs": 91.98040199505316,
+                            "max_abs": 94528.04481592268,
+                            "range": 1027.6976699993825
+                        },
+                        "combined": {
+                            "count": 848,
+                            "min_abs": 91.98040199505316,
+                            "max_abs": 1003914.0085390953,
+                            "range": 10914.433800725152
+                        }
+                    },
+                    "ising": {
+                        "linear": {
+                            "count": 42,
+                            "min_abs": 1341.767985331835,
+                            "max_abs": 96800.0,
+                            "range": 72.14362025194707
+                        },
+                        "quadratic": {
+                            "count": 806,
+                            "min_abs": 22.99510049876329,
+                            "max_abs": 23632.01120398067,
+                            "range": 1027.6976699993825
+                        },
+                        "combined": {
+                            "count": 848,
+                            "min_abs": 22.99510049876329,
+                            "max_abs": 96800.0,
+                            "range": 4209.592387091591
+                        }
+                    }
+                },
+                "penalties": {
+                    "balance": 6.0,
+                    "line": {
+                        "line_5": 6.0
+                    }
+                },
+                "screening": {
+                    "line_0": {
+                        "min_mw": 75.56301618209895,
+                        "max_mw": 383.9105620089975,
+                        "rating_mw": 399.99999999999994,
+                        "full_min_mw": 75.56301618209895,
+                        "full_max_mw": 383.9105620089975,
+                        "reason": "all encoded flows within rating"
+                    },
+                    "line_1": {
+                        "min_mw": -112.73766905681583,
+                        "max_mw": 272.0760724748824,
+                        "rating_mw": 39836770.202398434,
+                        "full_min_mw": -112.73766905681583,
+                        "full_max_mw": 272.0760724748824,
+                        "reason": "all encoded flows within rating"
+                    },
+                    "line_2": {
+                        "min_mw": -424.8559019249596,
+                        "max_mw": 16.043920315796527,
+                        "rating_mw": 39836770.202398434,
+                        "full_min_mw": -424.8559019249596,
+                        "full_max_mw": 16.043920315796527,
+                        "reason": "all encoded flows within rating"
+                    },
+                    "line_3": {
+                        "min_mw": -224.43698381790108,
+                        "max_mw": 83.91056200899753,
+                        "rating_mw": 39836770.202398434,
+                        "full_min_mw": -224.43698381790108,
+                        "full_max_mw": 83.91056200899753,
+                        "reason": "all encoded flows within rating"
+                    },
+                    "line_4": {
+                        "min_mw": -342.96246558786015,
+                        "max_mw": 122.43604377895667,
+                        "rating_mw": 39836770.202398434,
+                        "full_min_mw": -342.96246558786015,
+                        "full_max_mw": 122.43604377895667,
+                        "reason": "all encoded flows within rating"
+                    },
+                    "line_5": {
+                        "min_mw": -335.4878837461614,
+                        "max_mw": 84.29986535532417,
+                        "rating_mw": 240.00000000000156,
+                        "full_min_mw": -335.4878837461614,
+                        "full_max_mw": 84.29986535532417,
+                        "reason": "encoded",
+                        "sign": 1,
+                        "sigma": 0.4804517841303051,
+                        "slack_bits": 11
+                    }
+                },
+                "tightening": {
+                    "gen_0": {
+                        "original": [
+                            0.0,
+                            40.0
+                        ],
+                        "encoded_interval": [
+                            0.0,
+                            40.0
+                        ]
+                    },
+                    "gen_1": {
+                        "original": [
+                            0.0,
+                            520.0
+                        ],
+                        "encoded_interval": [
+                            0.0,
+                            520.0
+                        ]
+                    },
+                    "gen_2": {
+                        "original": [
+                            0.0,
+                            600.0
+                        ],
+                        "encoded_interval": [
+                            60.0,
+                            600.0
+                        ]
+                    },
+                    "sgen_0": {
+                        "original": [
+                            0.0,
+                            170.0
+                        ],
+                        "encoded_interval": [
+                            0.0,
+                            170.0
+                        ]
+                    },
+                    "ext_grid_0": {
+                        "original": [
+                            0.0,
+                            200.0
+                        ],
+                        "encoded_interval": [
+                            0.0,
+                            200.0
+                        ]
+                    }
+                },
+                "notes": []
+            },
+            "hardware_feasibility_report": {
+                "applicable": false,
+                "note": "exact classical solver: no embedding, scaling, quantisation or noise"
+            },
+            "qubo_parameters": {
+                "mw_precision": 10.0,
+                "angle_precision": null,
+                "penalty_balance": null,
+                "penalty_line": null
+            },
+            "solver_settings": {
+                "time_limit_s": 600.0,
+                "mip_rel_gap": 0.0,
+                "max_values_per_asset": 20000,
+                "compute_strict": true,
+                "balance_tol_mw": null,
+                "line_tol_mw": null,
+                "feasibility": "decoder definition (tolerance + slack rebalance) for the primary solve; 1e-6 MW for the strict reference"
+            },
+            "algorithmic_metrics": {
+                "framework": "exact_discrete_opf_milp",
+                "num_iterations": 1,
+                "proven_optimal": true,
+                "optimality_gap_percent": 0.0,
+                "dual_bound": 16910.0,
+                "solver_stats": {
+                    "model": {
+                        "n_assets": 5,
+                        "n_binary_columns": 152,
+                        "n_constraints": 13,
+                        "values_per_asset": {
+                            "gen_0": 5,
+                            "gen_1": 53,
+                            "gen_2": 55,
+                            "sgen_0": 18,
+                            "ext_grid_0": 21
+                        },
+                        "log10_search_space": 6.74,
+                        "angle_discretisation_modelled": null
+                    },
+                    "decoder_tolerance_mw": 10.0,
+                    "primary": {
+                        "status_code": 0,
+                        "message": "Optimization terminated successfully. (HiGHS Status 7: Optimal)",
+                        "proven_optimal": true,
+                        "objective": 16910.0,
+                        "dual_bound": 16910.0,
+                        "gap_pct": 0.0,
+                        "nodes": 107,
+                        "seconds": 0.14310002326965332,
+                        "balance_tol_mw": 10.0,
+                        "line_tol_mw": 10.0,
+                        "rebalance_cost_modelled": true,
+                        "reference_cost_cuts": 0,
+                        "rows": 13,
+                        "columns": 152,
+                        "decoded_cost": 16910.0,
+                        "objective_minus_decoded_cost": 0.0
+                    },
+                    "strict_reference": {
+                        "status_code": 0,
+                        "message": "Optimization terminated successfully. (HiGHS Status 7: Optimal)",
+                        "proven_optimal": true,
+                        "objective": 17510.0,
+                        "dual_bound": 17510.0,
+                        "gap_pct": 0.0,
+                        "nodes": 1,
+                        "seconds": 0.040513038635253906,
+                        "balance_tol_mw": 1e-06,
+                        "line_tol_mw": 1e-06,
+                        "rebalance_cost_modelled": false,
+                        "reference_cost_cuts": 0,
+                        "rows": 12,
+                        "columns": 152,
+                        "decoded_cost": 17510.0,
+                        "decoded_feasible": true,
+                        "raw_imbalance_mw": 0.0,
+                        "primary_minus_strict_cost": -600.0,
+                        "verdict": "optimal"
+                    }
+                }
+            },
+            "hardware_metrics": {
+                "qpu_target": "classical_cpu_exact_milp",
+                "perfect_logical_solver": true,
+                "logical_qubits": 42,
+                "physical_qubits": 42,
+                "qubit_overhead_factor": 1.0,
+                "max_chain_length": 1,
+                "mean_chain_length": 1.0,
+                "circuit_depth": 0
+            },
+            "run": {
+                "started_utc": "2026-12-11T12:45:33+00:00",
+                "software": {
+                    "scipy": "1.15.3",
+                    "numpy": "2.2.6"
+                }
+            }
+        }
+    },
+    "run_config": {
+        "signature_hash": "c57d4e069f27",
+        "signature": {
+            "code": "75e8500d07",
+            "config": {
+                "angle_precision": null,
+                "balance_tol_mw": null,
+                "bounded_mu": 8,
+                "compute_strict": true,
+                "decode_with_full_ptdf": true,
+                "default_max_mw": 500.0,
+                "encoding": "bounded",
+                "exact_max_bits": 18,
+                "ext_fallback_mult": 2.0,
+                "feasibility_tol_mw": 10.0,
+                "formulation": "dc_ptdf",
+                "line_tol_mw": null,
+                "max_values_per_asset": 20000,
+                "mip_rel_gap": 0.0,
+                "mw_precision": 10.0,
+                "penalty_balance": null,
+                "penalty_line": null,
+                "penalty_mode": "heuristic",
+                "penalty_safety": 1.5,
+                "presolve_line_screen": true,
+                "ptdf_rel_threshold": null,
+                "ptdf_round_to": null,
+                "ptdf_threshold": 0.05,
+                "rebalance_slack": true,
+                "scale_line_constraints": true,
+                "single_reference_angle": true,
+                "slack_precision_factor": 1.0,
+                "smart_slack_side": true,
+                "snap_weights": true,
+                "theta_smart_slack": true,
+                "tight_angle_bounds": true,
+                "tighten_bounds": true,
+                "time_limit_s": 600.0
+            },
+            "network": "b174f37174b0",
+            "step": "discrete_exact",
+            "versions": {
+                "dimod": "0.12.22",
+                "dwave-networkx": "0.8.19",
+                "dwave-samplers": "1.8.0",
+                "dwave-system": "1.35.0",
+                "minorminer": "0.2.22",
+                "numpy": "2.2.6",
+                "pandapower": "3.5.4",
+                "pandas": "2.3.3",
+                "scipy": "1.15.3"
+            }
+        },
+        "created_utc": "2026-12-11T12:45:33+00:00"
+    }
+}
