@@ -1,0 +1,462 @@
+{
+    "problem_parameters": {
+        "network_name": "case5",
+        "topology": {
+            "buses": 5,
+            "branches": 6,
+            "lines": 6,
+            "trafos": 0,
+            "is_connected": true
+        },
+        "dispatchable_assets": {
+            "total_count": 4,
+            "generators": 3,
+            "external_grids": 1,
+            "capacity_max_mw": 1360.0,
+            "capacity_min_mw": 0.0
+        },
+        "demand": {
+            "load_count": 3,
+            "total_load_mw": 1000.0,
+            "static_gen_mw": 170.0,
+            "net_active_demand_mw": 830.0
+        },
+        "feasibility_precheck": {
+            "capacity_sufficient": true
+        },
+        "linear_costs_eur_per_mw": {
+            "gen_0": 14.0,
+            "sgen_0": 15.0,
+            "gen_1": 30.0,
+            "ext_grid_0": 40.0,
+            "gen_2": 10.0
+        }
+    },
+    "opf_results": {
+        "solution": {
+            "cost_eur_per_hr": 17310.0,
+            "generator_dispatch_mw": {
+                "0": {
+                    "p_mw": 40.0
+                },
+                "1": {
+                    "p_mw": 240.0
+                },
+                "2": {
+                    "p_mw": 500.0
+                }
+            },
+            "static_generator_dispatch_mw": {
+                "0": {
+                    "p_mw": 170.0
+                }
+            },
+            "slack_dispatch_mw": {
+                "0": {
+                    "p_mw": 50.0
+                }
+            },
+            "grid_state": {
+                "max_line_loading_percent": 101.155,
+                "max_voltage_pu": 1.0,
+                "min_voltage_pu": 1.0,
+                "feasibility": {
+                    "raw_imbalance_mw": 0.0,
+                    "cost_raw_dispatch_eur": 17310.0,
+                    "max_line_violation_mw": 2.7720546918883713,
+                    "line_flows_mw": {
+                        "line_0": 284.19928825622776,
+                        "line_1": 183.0286570518824,
+                        "line_2": -257.22794530811024,
+                        "line_3": -15.80071174377224,
+                        "line_4": -75.80071174377225,
+                        "line_5": -242.77205469188993
+                    },
+                    "bus_angles_rad": {
+                        "0": 0.05564071174377225,
+                        "1": -0.02421928825622776,
+                        "2": -0.022512811387900355,
+                        "3": 0.0,
+                        "4": 0.0721033002434913
+                    },
+                    "tolerance_mw": 10.0,
+                    "total_load_mw": 1000.0,
+                    "total_generation_mw": 1000.0,
+                    "raw_feasible": true,
+                    "reported_feasible": true,
+                    "encoded_state_feasible": true,
+                    "is_feasible": true
+                }
+            }
+        },
+        "metadata": {
+            "status": "Success",
+            "solver_name": "neal_simulated_annealing_dc_ptdf",
+            "execution_time_seconds": {
+                "total": 11.1238,
+                "formulation_cpu": 0.0211,
+                "sampling_cpu_sa": 10.8409,
+                "postprocess_cpu": 0.0,
+                "decoding_cpu": 0.2617
+            },
+            "problem_complexity": {
+                "formulation": "dc_ptdf",
+                "encoding": "bounded",
+                "quantum_domain_qubo": {
+                    "total_logical_qubits": 42,
+                    "bits_by_group": {
+                        "gen": 21,
+                        "sgen": 5,
+                        "ext_grid": 5,
+                        "bus": 0,
+                        "slack_lines": 11
+                    },
+                    "num_interactions": 806,
+                    "density_percent": 93.61207897793264
+                },
+                "coefficient_statistics": {
+                    "qubo": {
+                        "linear": {
+                            "count": 42,
+                            "min_abs": 18558.75351825768,
+                            "max_abs": 1003914.0085390953,
+                            "range": 54.093827344140735
+                        },
+                        "quadratic": {
+                            "count": 806,
+                            "min_abs": 91.98040199505316,
+                            "max_abs": 94528.04481592268,
+                            "range": 1027.6976699993825
+                        },
+                        "combined": {
+                            "count": 848,
+                            "min_abs": 91.98040199505316,
+                            "max_abs": 1003914.0085390953,
+                            "range": 10914.433800725152
+                        }
+                    },
+                    "ising": {
+                        "linear": {
+                            "count": 42,
+                            "min_abs": 1341.767985331835,
+                            "max_abs": 96800.0,
+                            "range": 72.14362025194707
+                        },
+                        "quadratic": {
+                            "count": 806,
+                            "min_abs": 22.99510049876329,
+                            "max_abs": 23632.01120398067,
+                            "range": 1027.6976699993825
+                        },
+                        "combined": {
+                            "count": 848,
+                            "min_abs": 22.99510049876329,
+                            "max_abs": 96800.0,
+                            "range": 4209.592387091591
+                        }
+                    }
+                },
+                "penalties": {
+                    "balance": 6.0,
+                    "line": {
+                        "line_5": 6.0
+                    }
+                },
+                "screening": {
+                    "line_0": {
+                        "min_mw": 75.56301618209895,
+                        "max_mw": 383.9105620089975,
+                        "rating_mw": 399.99999999999994,
+                        "full_min_mw": 75.56301618209895,
+                        "full_max_mw": 383.9105620089975,
+                        "reason": "all encoded flows within rating"
+                    },
+                    "line_1": {
+                        "min_mw": -112.73766905681583,
+                        "max_mw": 272.0760724748824,
+                        "rating_mw": 39836770.202398434,
+                        "full_min_mw": -112.73766905681583,
+                        "full_max_mw": 272.0760724748824,
+                        "reason": "all encoded flows within rating"
+                    },
+                    "line_2": {
+                        "min_mw": -424.8559019249596,
+                        "max_mw": 16.043920315796527,
+                        "rating_mw": 39836770.202398434,
+                        "full_min_mw": -424.8559019249596,
+                        "full_max_mw": 16.043920315796527,
+                        "reason": "all encoded flows within rating"
+                    },
+                    "line_3": {
+                        "min_mw": -224.43698381790108,
+                        "max_mw": 83.91056200899753,
+                        "rating_mw": 39836770.202398434,
+                        "full_min_mw": -224.43698381790108,
+                        "full_max_mw": 83.91056200899753,
+                        "reason": "all encoded flows within rating"
+                    },
+                    "line_4": {
+                        "min_mw": -342.96246558786015,
+                        "max_mw": 122.43604377895667,
+                        "rating_mw": 39836770.202398434,
+                        "full_min_mw": -342.96246558786015,
+                        "full_max_mw": 122.43604377895667,
+                        "reason": "all encoded flows within rating"
+                    },
+                    "line_5": {
+                        "min_mw": -335.4878837461614,
+                        "max_mw": 84.29986535532417,
+                        "rating_mw": 240.00000000000156,
+                        "full_min_mw": -335.4878837461614,
+                        "full_max_mw": 84.29986535532417,
+                        "reason": "encoded",
+                        "sign": 1,
+                        "sigma": 0.4804517841303051,
+                        "slack_bits": 11
+                    }
+                },
+                "tightening": {
+                    "gen_0": {
+                        "original": [
+                            0.0,
+                            40.0
+                        ],
+                        "encoded_interval": [
+                            0.0,
+                            40.0
+                        ]
+                    },
+                    "gen_1": {
+                        "original": [
+                            0.0,
+                            520.0
+                        ],
+                        "encoded_interval": [
+                            0.0,
+                            520.0
+                        ]
+                    },
+                    "gen_2": {
+                        "original": [
+                            0.0,
+                            600.0
+                        ],
+                        "encoded_interval": [
+                            60.0,
+                            600.0
+                        ]
+                    },
+                    "sgen_0": {
+                        "original": [
+                            0.0,
+                            170.0
+                        ],
+                        "encoded_interval": [
+                            0.0,
+                            170.0
+                        ]
+                    },
+                    "ext_grid_0": {
+                        "original": [
+                            0.0,
+                            200.0
+                        ],
+                        "encoded_interval": [
+                            0.0,
+                            200.0
+                        ]
+                    }
+                },
+                "notes": []
+            },
+            "hardware_feasibility_report": {
+                "applicable": false,
+                "note": "logical solver: no embedding, scaling, quantisation or noise"
+            },
+            "qubo_parameters": {
+                "mw_precision": 10.0,
+                "angle_precision": null,
+                "penalty_balance": null,
+                "penalty_line": null,
+                "seed": 1444
+            },
+            "solver_settings": {
+                "num_reads": 1000,
+                "num_sweeps": 10000,
+                "seed": 1444,
+                "seed_used": 1444,
+                "max_decode": null,
+                "postprocess": null,
+                "sampler_kwargs": {},
+                "selection_rule": "lowest-energy feasible read of the final stage (else lowest-energy read)"
+            },
+            "algorithmic_metrics": {
+                "framework": "pure_qubo_discretization",
+                "num_iterations": 1,
+                "optimality_gap_percent": null,
+                "sampler_stats": {
+                    "num_reads_requested": 1000,
+                    "num_sweeps_per_read": 10000,
+                    "unique_states_found": 1000,
+                    "energy_best": 17356.11,
+                    "energy_mean": 20644.29,
+                    "energy_worst": 24803.16,
+                    "energy_std_dev": 1431.24,
+                    "reads_checked_for_feasibility": 1000,
+                    "feasible_read_found": true,
+                    "chosen_sample_energy": 17356.10572329245,
+                    "selected_stage": "raw",
+                    "postprocess": null,
+                    "fraction_of_raw_reads_at_lowest_energy": 0.001,
+                    "stage_quality": {
+                        "raw": {
+                            "n_reads": 1000,
+                            "n_reads_total": 1000,
+                            "decode_capped": false,
+                            "n_feasible": 1000,
+                            "feasible_pct": 100.0,
+                            "feasible_ci95_pct": [
+                                99.61731014136095,
+                                100.0
+                            ],
+                            "n_unique_states_decoded": 1000,
+                            "n_unique_states_total": 1000,
+                            "cost_of_lowest_energy_feasible": 17310.0,
+                            "lowest_cost_among_feasible": 17100.0,
+                            "violations_among_infeasible_reads": {
+                                "balance": 0,
+                                "lines": 0,
+                                "bounds": 0
+                            },
+                            "lowest_energy_state_is_feasible": true,
+                            "infeasible_states_below_best_feasible": 0,
+                            "energy": {
+                                "best": 17356.10572329245,
+                                "mean": 20644.285427197905,
+                                "worst": 24803.161480772542,
+                                "std": 1431.2415667977484,
+                                "fraction_of_reads_at_lowest_energy": 0.001
+                            }
+                        },
+                        "final": {
+                            "n_reads": 1000,
+                            "n_reads_total": 1000,
+                            "decode_capped": false,
+                            "n_feasible": 1000,
+                            "feasible_pct": 100.0,
+                            "feasible_ci95_pct": [
+                                99.61731014136095,
+                                100.0
+                            ],
+                            "n_unique_states_decoded": 1000,
+                            "n_unique_states_total": 1000,
+                            "cost_of_lowest_energy_feasible": 17310.0,
+                            "lowest_cost_among_feasible": 17100.0,
+                            "violations_among_infeasible_reads": {
+                                "balance": 0,
+                                "lines": 0,
+                                "bounds": 0
+                            },
+                            "lowest_energy_state_is_feasible": true,
+                            "infeasible_states_below_best_feasible": 0,
+                            "energy": {
+                                "best": 17356.10572329245,
+                                "mean": 20644.285427197905,
+                                "worst": 24803.161480772542,
+                                "std": 1431.2415667977484,
+                                "fraction_of_reads_at_lowest_energy": 0.001
+                            }
+                        }
+                    }
+                }
+            },
+            "hardware_metrics": {
+                "qpu_target": "classical_cpu_simulated",
+                "perfect_logical_solver": true,
+                "logical_qubits": 42,
+                "physical_qubits": 42,
+                "qubit_overhead_factor": 1.0,
+                "max_chain_length": 1,
+                "mean_chain_length": 1.0,
+                "circuit_depth": 0
+            },
+            "run": {
+                "sampler_info": {
+                    "beta_range": [
+                        6.904447738194423e-07,
+                        0.11520535356723029
+                    ],
+                    "beta_schedule_type": "geometric",
+                    "timing": {
+                        "preprocessing_ns": 4003101,
+                        "sampling_ns": 10836311106,
+                        "postprocessing_ns": 545418
+                    }
+                },
+                "started_utc": "2026-12-11T12:49:30+00:00",
+                "seed_given": 1444,
+                "seed_used": 1444,
+                "software": {
+                    "dwave-samplers": "1.8.0",
+                    "dimod": "0.12.22",
+                    "numpy": "2.2.6"
+                }
+            }
+        }
+    },
+    "run_config": {
+        "signature_hash": "dc54a90615a0",
+        "signature": {
+            "code": "75e8500d07",
+            "config": {
+                "angle_precision": null,
+                "bounded_mu": 8,
+                "decode_with_full_ptdf": true,
+                "default_max_mw": 500.0,
+                "encoding": "bounded",
+                "exact_max_bits": 18,
+                "ext_fallback_mult": 2.0,
+                "feasibility_tol_mw": 10.0,
+                "formulation": "dc_ptdf",
+                "max_decode": null,
+                "mw_precision": 10.0,
+                "num_reads": 1000,
+                "num_sweeps": 10000,
+                "penalty_balance": null,
+                "penalty_line": null,
+                "penalty_mode": "heuristic",
+                "penalty_safety": 1.5,
+                "postprocess": null,
+                "presolve_line_screen": true,
+                "ptdf_rel_threshold": null,
+                "ptdf_round_to": null,
+                "ptdf_threshold": 0.05,
+                "rebalance_slack": true,
+                "sampler_kwargs": null,
+                "scale_line_constraints": true,
+                "seed": 1444,
+                "single_reference_angle": true,
+                "slack_precision_factor": 1.0,
+                "smart_slack_side": true,
+                "snap_weights": true,
+                "theta_smart_slack": true,
+                "tight_angle_bounds": true,
+                "tighten_bounds": true
+            },
+            "network": "b174f37174b0",
+            "step": "logical_sa",
+            "versions": {
+                "dimod": "0.12.22",
+                "dwave-networkx": "0.8.19",
+                "dwave-samplers": "1.8.0",
+                "dwave-system": "1.35.0",
+                "minorminer": "0.2.22",
+                "numpy": "2.2.6",
+                "pandapower": "3.5.4",
+                "pandas": "2.3.3",
+                "scipy": "1.15.3"
+            }
+        },
+        "created_utc": "2026-12-11T12:49:41+00:00"
+    }
+}

@@ -1,0 +1,1051 @@
+{
+ "settings": {
+  "quick": false,
+  "no_brute_force": false,
+  "no_extra_cases": false
+ },
+ "checks": [
+  [
+   "is a QuboFormulator",
+   true,
+   ""
+  ],
+  [
+   "defaults: dc_ptdf, 500 reads, 3000 sweeps, seed 42, no postprocess, no decode cap",
+   true,
+   "dc_ptdf"
+  ],
+  [
+   "formulation='dc' is the dc_ptdf alias",
+   true,
+   ""
+  ],
+  [
+   "an invalid formulation raises ValueError",
+   true,
+   ""
+  ],
+  [
+   "num_reads < 1 raises ValueError",
+   true,
+   ""
+  ],
+  [
+   "num_sweeps < 1 raises ValueError",
+   true,
+   ""
+  ],
+  [
+   "postprocess='nope' raises ValueError",
+   true,
+   ""
+  ],
+  [
+   "sampler_kwargs containing 'num_reads' raises ValueError",
+   true,
+   ""
+  ],
+  [
+   "sampler_kwargs containing 'num_sweeps' raises ValueError",
+   true,
+   ""
+  ],
+  [
+   "sampler_kwargs containing 'seed' raises ValueError",
+   true,
+   ""
+  ],
+  [
+   "sampler_kwargs are copied at construction",
+   true,
+   ""
+  ],
+  [
+   "formulator keyword arguments pass through",
+   true,
+   ""
+  ],
+  [
+   "the sampler is Ocean's simulated-annealing sampler",
+   true,
+   ""
+  ],
+  [
+   "seed=None is accepted",
+   true,
+   ""
+  ],
+  [
+   "_wilson(50, 100) is about [40.4, 59.6]",
+   true,
+   "[40.38, 59.62]"
+  ],
+  [
+   "_wilson(0, 100): lower bound 0, upper about 3.7",
+   true,
+   ""
+  ],
+  [
+   "_wilson(100, 100): upper bound 100",
+   true,
+   ""
+  ],
+  [
+   "_wilson(0, 0) is [None, None]",
+   true,
+   ""
+  ],
+  [
+   "_safe converts numpy scalars / arrays, tuples and non-string keys",
+   true,
+   ""
+  ],
+  [
+   "flags: everything within tolerance -> all satisfied",
+   true,
+   ""
+  ],
+  [
+   "flags: imbalance above tolerance -> balance violated only",
+   true,
+   ""
+  ],
+  [
+   "flags: line violation above tolerance -> lines violated only",
+   true,
+   ""
+  ],
+  [
+   "flags: balance and lines fine but infeasible -> bounds violated",
+   true,
+   ""
+  ],
+  [
+   "flags: explicit balance_ok / lines_ok / bounds_ok keys take priority",
+   true,
+   ""
+  ],
+  [
+   "flags: an empty dictionary does not crash",
+   true,
+   ""
+  ],
+  [
+   "energy stats are weighted by num_occurrences",
+   true,
+   "mean 2.25, std 0.8292"
+  ],
+  [
+   "fraction of reads at the lowest energy = 1/4",
+   true,
+   ""
+  ],
+  [
+   "stage quality: percentages, interval, costs, caps and violations",
+   true,
+   ""
+  ],
+  [
+   "stage quality without a feasible read: zero percent, no costs",
+   true,
+   ""
+  ],
+  [
+   "decode_set: total and feasible read counts equal an independent recount",
+   true,
+   "131 of 255 reads feasible"
+  ],
+  [
+   "decode_set: distinct states are aggregated (duplicates merged)",
+   true,
+   "120 distinct states from 130 rows"
+  ],
+  [
+   "decode_set: lowest-energy feasible state (energy and cost)",
+   true,
+   ""
+  ],
+  [
+   "decode_set: lowest-cost feasible state",
+   true,
+   ""
+  ],
+  [
+   "decode_set: best_any is the lowest-energy state of the set",
+   true,
+   ""
+  ],
+  [
+   "decode_set: violation counts among infeasible reads equal an independent recount",
+   true,
+   "{'balance': 114, 'lines': 25, 'bounds': 0}"
+  ],
+  [
+   "decode_set: infeasible states below the first feasible one",
+   true,
+   "6"
+  ],
+  [
+   "section ran to the end: [3] decoding against an independent recount (mixed feasible / infeasible sampleset, duplicates, decode cap)",
+   false,
+   "ValueError: Formulate a network before decoding | ValueError: Formulate a network before decoding"
+  ],
+  [
+   "status is Success",
+   true,
+   "Success"
+  ],
+  [
+   "case5: solution and metadata have every documented key",
+   true,
+   "[]"
+  ],
+  [
+   "case5: strictly JSON-serialisable (no numpy types, no NaN)",
+   true,
+   ""
+  ],
+  [
+   "solver name",
+   true,
+   "neal_simulated_annealing_dc_ptdf"
+  ],
+  [
+   "a cost was reported and the solution is feasible",
+   true,
+   ""
+  ],
+  [
+   "section ran to the end: [4] end-to-end case5: solution, metadata, independent replication of sampling and selection",
+   false,
+   "AttributeError: 'SimulatedAnnealingSolver' object has no attribute '_total_true_cost' | AttributeError: 'SimulatedAnnealingSolver' object has no attribute '_total_true_cost'"
+  ],
+  [
+   "postprocess=logical: status is Success",
+   true,
+   "Success"
+  ],
+  [
+   "postprocess=logical: solution and metadata have every documented key",
+   true,
+   "[]"
+  ],
+  [
+   "postprocess=logical: strictly JSON-serialisable (no numpy types, no NaN)",
+   true,
+   ""
+  ],
+  [
+   "postprocess=logical: selected stage logical; raw and final stage differ",
+   true,
+   ""
+  ],
+  [
+   "postprocess=logical: descent does not raise the mean energy",
+   true,
+   "21116.63 -> 21116.26"
+  ],
+  [
+   "postprocess=logical: descent does not lower the feasible share",
+   true,
+   ""
+  ],
+  [
+   "postprocess=logical: postprocess_cpu was measured",
+   true,
+   ""
+  ],
+  [
+   "sampler_kwargs: beta_range (0.1, 5.0): status is Success",
+   true,
+   "Success"
+  ],
+  [
+   "sampler_kwargs: beta_range (0.1, 5.0): solution and metadata have every documented key",
+   true,
+   "[]"
+  ],
+  [
+   "sampler_kwargs: beta_range (0.1, 5.0): strictly JSON-serialisable (no numpy types, no NaN)",
+   true,
+   ""
+  ],
+  [
+   "sampler_kwargs: beta_range (0.1, 5.0): recorded in solver_settings",
+   true,
+   ""
+  ],
+  [
+   "sampler_kwargs: beta_range (0.1, 5.0): the sampler used it (its own info)",
+   true,
+   "[0.1, 5.0]"
+  ],
+  [
+   "sampler_kwargs: linear schedule, 2 sweeps per beta: status is Success",
+   true,
+   "Success"
+  ],
+  [
+   "sampler_kwargs: linear schedule, 2 sweeps per beta: solution and metadata have every documented key",
+   true,
+   "[]"
+  ],
+  [
+   "sampler_kwargs: linear schedule, 2 sweeps per beta: strictly JSON-serialisable (no numpy types, no NaN)",
+   true,
+   ""
+  ],
+  [
+   "sampler_kwargs: linear schedule, 2 sweeps per beta: the schedule type reached the sampler",
+   true,
+   "linear"
+  ],
+  [
+   "max_decode=3: status is Success",
+   false,
+   "Infeasible: no feasible sample among 3 decoded states (3 reads); lowest-energy sample violates: bala"
+  ],
+  [
+   "max_decode=3: solution and metadata have every documented key",
+   true,
+   "[]"
+  ],
+  [
+   "max_decode=3: strictly JSON-serialisable (no numpy types, no NaN)",
+   true,
+   ""
+  ],
+  [
+   "max_decode=3: only 3 distinct states decoded, cap flagged, all reads accounted for",
+   true,
+   "3 reads decoded"
+  ],
+  [
+   "seed=None: status is Success",
+   true,
+   "Success"
+  ],
+  [
+   "seed=None: solution and metadata have every documented key",
+   true,
+   "[]"
+  ],
+  [
+   "seed=None: strictly JSON-serialisable (no numpy types, no NaN)",
+   true,
+   ""
+  ],
+  [
+   "seed=None: a seed was generated and recorded",
+   true,
+   "1525576001"
+  ],
+  [
+   "seed=None: the qubo parameters keep the seed as given (None)",
+   true,
+   ""
+  ],
+  [
+   "num_reads=1: status is Success",
+   true,
+   "Success"
+  ],
+  [
+   "num_reads=1: solution and metadata have every documented key",
+   true,
+   "[]"
+  ],
+  [
+   "num_reads=1: strictly JSON-serialisable (no numpy types, no NaN)",
+   true,
+   ""
+  ],
+  [
+   "num_reads=1: a single read",
+   true,
+   ""
+  ],
+  [
+   "num_sweeps=1 (barely annealed): returned a result (Success or Infeasible, never Failed)",
+   true,
+   "Success"
+  ],
+  [
+   "num_sweeps=1 (barely annealed): solution and metadata have every documented key",
+   true,
+   "[]"
+  ],
+  [
+   "num_sweeps=1 (barely annealed): strictly JSON-serialisable (no numpy types, no NaN)",
+   true,
+   ""
+  ],
+  [
+   "num_sweeps=1 (barely annealed): recorded",
+   true,
+   ""
+  ],
+  [
+   "num_reads=400, num_sweeps=1000: status is Success",
+   true,
+   "Success"
+  ],
+  [
+   "num_reads=400, num_sweeps=1000: solution and metadata have every documented key",
+   true,
+   "[]"
+  ],
+  [
+   "num_reads=400, num_sweeps=1000: strictly JSON-serialisable (no numpy types, no NaN)",
+   true,
+   ""
+  ],
+  [
+   "num_reads=400, num_sweeps=1000: 400 reads",
+   true,
+   ""
+  ],
+  [
+   "mw_precision=20: status is Success",
+   true,
+   "Success"
+  ],
+  [
+   "mw_precision=20: solution and metadata have every documented key",
+   true,
+   "[]"
+  ],
+  [
+   "mw_precision=20: strictly JSON-serialisable (no numpy types, no NaN)",
+   true,
+   ""
+  ],
+  [
+   "mw_precision=20: recorded and fewer logical qubits than at 10 MW",
+   true,
+   "26 vs 32"
+  ],
+  [
+   "tighten_bounds=False: status is Success",
+   true,
+   "Success"
+  ],
+  [
+   "tighten_bounds=False: solution and metadata have every documented key",
+   true,
+   "[]"
+  ],
+  [
+   "tighten_bounds=False: strictly JSON-serialisable (no numpy types, no NaN)",
+   true,
+   ""
+  ],
+  [
+   "tighten_bounds=False: no presolve: at least as many logical qubits",
+   true,
+   "32 vs 32"
+  ],
+  [
+   "tighten_bounds=False: info",
+   true,
+   "raw imbalance of the chosen solution 0.0 (the presolve run had 0.0)"
+  ],
+  [
+   "penalty_safety=2.0: status is Success",
+   true,
+   "Success"
+  ],
+  [
+   "penalty_safety=2.0: solution and metadata have every documented key",
+   true,
+   "[]"
+  ],
+  [
+   "penalty_safety=2.0: strictly JSON-serialisable (no numpy types, no NaN)",
+   true,
+   ""
+  ],
+  [
+   "penalty_safety=2.0: the penalty weights double",
+   false,
+   ""
+  ],
+  [
+   "encoding=unary: status is Success",
+   true,
+   "Success"
+  ],
+  [
+   "encoding=unary: solution and metadata have every documented key",
+   true,
+   "[]"
+  ],
+  [
+   "encoding=unary: strictly JSON-serialisable (no numpy types, no NaN)",
+   true,
+   ""
+  ],
+  [
+   "encoding=unary: encoding recorded",
+   true,
+   "211 logical qubits"
+  ],
+  [
+   "encoding=bounded: status is Success",
+   true,
+   "Success"
+  ],
+  [
+   "encoding=bounded: solution and metadata have every documented key",
+   true,
+   "[]"
+  ],
+  [
+   "encoding=bounded: strictly JSON-serialisable (no numpy types, no NaN)",
+   true,
+   ""
+  ],
+  [
+   "encoding=bounded: encoding recorded",
+   true,
+   "42 logical qubits"
+  ],
+  [
+   "formulation=dc_theta: returned a result (Success or Infeasible, never Failed)",
+   true,
+   "Success"
+  ],
+  [
+   "formulation=dc_theta: solution and metadata have every documented key",
+   true,
+   "[]"
+  ],
+  [
+   "formulation=dc_theta: strictly JSON-serialisable (no numpy types, no NaN)",
+   true,
+   ""
+  ],
+  [
+   "formulation=dc_theta: flat voltages are reported for dc_theta too",
+   true,
+   ""
+  ],
+  [
+   "formulation=dc_theta: the formulation is recorded",
+   true,
+   "72 logical qubits"
+  ],
+  [
+   "a formulation exception is caught: status 'Failed: boom', error type recorded, no raise",
+   true,
+   ""
+  ],
+  [
+   "failure: no cost, infeasible, empty dispatch",
+   true,
+   ""
+  ],
+  [
+   "failure: the hardware block is consistent (0 logical qubits)",
+   true,
+   ""
+  ],
+  [
+   "formulation failure: solution and metadata have every documented key",
+   true,
+   "[]"
+  ],
+  [
+   "formulation failure: strictly JSON-serialisable (no numpy types, no NaN)",
+   true,
+   ""
+  ],
+  [
+   "a decoding exception is caught",
+   true,
+   "Failed: decode broke"
+  ],
+  [
+   "failure after formulation: the formulation information survives",
+   true,
+   ""
+  ],
+  [
+   "decoding failure: solution and metadata have every documented key",
+   true,
+   "[]"
+  ],
+  [
+   "decoding failure: strictly JSON-serialisable (no numpy types, no NaN)",
+   true,
+   ""
+  ],
+  [
+   "an invalid sampler argument is caught and reported as a failed solve",
+   true,
+   "Failed: 'beta_range' should be a 2-tuple, or 2 element list of positive numbers. The latter value is"
+  ],
+  [
+   "invalid sampler argument: solution and metadata have every documented key",
+   true,
+   "[]"
+  ],
+  [
+   "invalid sampler argument: strictly JSON-serialisable (no numpy types, no NaN)",
+   true,
+   ""
+  ],
+  [
+   "zero-variable QUBO: trivial success with the offset as cost",
+   true,
+   ""
+  ],
+  [
+   "zero-variable QUBO: feasible, no sampler stats, complexity passed through, no line loading",
+   true,
+   ""
+  ],
+  [
+   "zero variables: solution and metadata have every documented key",
+   true,
+   "[]"
+  ],
+  [
+   "zero variables: strictly JSON-serialisable (no numpy types, no NaN)",
+   true,
+   ""
+  ],
+  [
+   "forced infeasibility (balance): status 'Infeasible' naming the violated constraint class",
+   true,
+   "Infeasible: no feasible sample among 80 decoded states (80 reads); lowest-energy sample violates: balance=True, lines=False, bounds=False"
+  ],
+  [
+   "forced infeasibility (balance): the lowest-energy sample is still reported, flagged infeasible",
+   true,
+   ""
+  ],
+  [
+   "forced infeasibility (balance): zero feasible reads, violations counted, lowest-energy state flagged infeasible",
+   true,
+   "{'balance': 80, 'lines': 0, 'bounds': 0}"
+  ],
+  [
+   "forced infeasibility (balance): solution and metadata have every documented key",
+   true,
+   "[]"
+  ],
+  [
+   "forced infeasibility (balance): strictly JSON-serialisable (no numpy types, no NaN)",
+   true,
+   ""
+  ],
+  [
+   "forced infeasibility (lines): status 'Infeasible' naming the violated constraint class",
+   true,
+   "Infeasible: no feasible sample among 80 decoded states (80 reads); lowest-energy sample violates: balance=False, lines=True, bounds=False"
+  ],
+  [
+   "forced infeasibility (lines): the lowest-energy sample is still reported, flagged infeasible",
+   true,
+   ""
+  ],
+  [
+   "forced infeasibility (lines): zero feasible reads, violations counted, lowest-energy state flagged infeasible",
+   true,
+   "{'balance': 0, 'lines': 80, 'bounds': 0}"
+  ],
+  [
+   "forced infeasibility (lines): solution and metadata have every documented key",
+   true,
+   "[]"
+  ],
+  [
+   "forced infeasibility (lines): strictly JSON-serialisable (no numpy types, no NaN)",
+   true,
+   ""
+  ],
+  [
+   "forced infeasibility (bounds): status 'Infeasible' naming the violated constraint class",
+   true,
+   "Infeasible: no feasible sample among 80 decoded states (80 reads); lowest-energy sample violates: balance=False, lines=False, bounds=True"
+  ],
+  [
+   "forced infeasibility (bounds): the lowest-energy sample is still reported, flagged infeasible",
+   true,
+   ""
+  ],
+  [
+   "forced infeasibility (bounds): zero feasible reads, violations counted, lowest-energy state flagged infeasible",
+   true,
+   "{'balance': 0, 'lines': 0, 'bounds': 80}"
+  ],
+  [
+   "forced infeasibility (bounds): solution and metadata have every documented key",
+   true,
+   "[]"
+  ],
+  [
+   "forced infeasibility (bounds): strictly JSON-serialisable (no numpy types, no NaN)",
+   true,
+   ""
+  ],
+  [
+   "same seed -> identical solution and sampler statistics",
+   true,
+   ""
+  ],
+  [
+   "a different seed changes the raw energies",
+   true,
+   "20487.87 vs 20399.93"
+  ],
+  [
+   "seed=None draws a new seed for every solver",
+   true,
+   "818140137 vs 849433629"
+  ],
+  [
+   "feeding the recorded seed_used back in reproduces the run exactly",
+   true,
+   ""
+  ],
+  [
+   "postprocess='logical': same seed -> identical result",
+   true,
+   ""
+  ],
+  [
+   "one solver instance, three solves (case5, case9, case5): all succeed",
+   false,
+   "['Success', 'Infeasible: no feasi', 'Success']"
+  ],
+  [
+   "the logical size follows the network",
+   true,
+   "32 vs 37"
+  ],
+  [
+   "a repeated case5 solve on the reused instance is identical (no state leaks)",
+   true,
+   ""
+  ],
+  [
+   "replication: the final stage has the same number of reads as the raw stage",
+   true,
+   "120 reads"
+  ],
+  [
+   "replication: every read of the final stage is a one-flip local minimum of the QUBO (independent check)",
+   true,
+   ""
+  ],
+  [
+   "replication: the descent lowers or keeps the mean and the best energy",
+   true,
+   "mean 20801.98 -> 20801.91"
+  ],
+  [
+   "the metadata's final-stage energy statistics equal the replication",
+   true,
+   ""
+  ],
+  [
+   "final-stage feasible read count equals an independent per-row decoding",
+   true,
+   "106 of 120"
+  ],
+  [
+   "selection rule on the final stage: the chosen read has the lowest QUBO energy among feasible reads",
+   true,
+   ""
+  ],
+  [
+   "the raw stage reported in the metadata is the undescended output",
+   true,
+   ""
+  ],
+  [
+   "the solver found the exact ground state of the QUBO",
+   true,
+   "15796.89 vs 15796.89"
+  ],
+  [
+   "a good share of the reads reached the ground energy",
+   true,
+   "61.7%"
+  ],
+  [
+   "the reported solution has the exact lowest QUBO energy among FEASIBLE states",
+   true,
+   "18000.476532696543 vs exact 18000.47653269652"
+  ],
+  [
+   "infeasible states seen below the best feasible one never exceed the exact count",
+   true,
+   "solver 7, exact 21"
+  ],
+  [
+   "no feasible cost reported below the exact discrete optimum",
+   true,
+   "solver 18000.0 vs exact 18000.0"
+  ],
+  [
+   "case4gs: no classical reference (the DC-OPF itself failed); the solver returned a well-formed result",
+   true,
+   "Infeasible: no feasible sample among 1 decoded states (200 reads); lowest-energy sample violates: ba"
+  ],
+  [
+   "case4gs: solution and metadata have every documented key",
+   true,
+   "[]"
+  ],
+  [
+   "case4gs: strictly JSON-serialisable (no numpy types, no NaN)",
+   true,
+   ""
+  ],
+  [
+   "case5: Success with a feasible solution (a classical reference exists)",
+   true,
+   "Success"
+  ],
+  [
+   "case5: solution and metadata have every documented key",
+   true,
+   "[]"
+  ],
+  [
+   "case5: strictly JSON-serialisable (no numpy types, no NaN)",
+   true,
+   ""
+  ],
+  [
+   "case9: Success with a feasible solution (a classical reference exists)",
+   false,
+   "Infeasible: no feasible sample among 196 decoded states (200 reads); lowest-energy sample violates: "
+  ],
+  [
+   "case9: solution and metadata have every documented key",
+   true,
+   "[]"
+  ],
+  [
+   "case9: strictly JSON-serialisable (no numpy types, no NaN)",
+   true,
+   ""
+  ],
+  [
+   "case14: Success with a feasible solution (a classical reference exists)",
+   false,
+   "Failed: Transformer 0 requires a tap or phase-shift DC model"
+  ],
+  [
+   "case14: solution and metadata have every documented key",
+   true,
+   "[]"
+  ],
+  [
+   "case14: strictly JSON-serialisable (no numpy types, no NaN)",
+   true,
+   ""
+  ],
+  [
+   "case30: Success with a feasible solution (a classical reference exists)",
+   false,
+   "Infeasible: no feasible sample among 200 decoded states (200 reads); lowest-energy sample violates: "
+  ],
+  [
+   "case30: solution and metadata have every documented key",
+   true,
+   "[]"
+  ],
+  [
+   "case30: strictly JSON-serialisable (no numpy types, no NaN)",
+   true,
+   ""
+  ],
+  [
+   "the example record was written and reloads",
+   true,
+   ""
+  ],
+  [
+   "the reloaded record keeps the stage quality and the seed",
+   true,
+   ""
+  ]
+ ],
+ "report": {
+  "settings_matrix": [
+   {
+    "configuration": "postprocess=logical",
+    "status": "Success",
+    "cost": 17560.0,
+    "raw_feasible_pct": 85.0,
+    "final_feasible_pct": 85.0,
+    "seconds": 0.07436347007751465
+   },
+   {
+    "configuration": "sampler_kwargs: beta_range (0.1, 5.0)",
+    "status": "Success",
+    "cost": 17780.0,
+    "raw_feasible_pct": 66.25,
+    "final_feasible_pct": 66.25,
+    "seconds": 0.0431058406829834
+   },
+   {
+    "configuration": "sampler_kwargs: linear schedule, 2 sweeps per beta",
+    "status": "Success",
+    "cost": 18010.0,
+    "raw_feasible_pct": 57.5,
+    "final_feasible_pct": 57.5,
+    "seconds": 0.04439115524291992
+   },
+   {
+    "configuration": "max_decode=3",
+    "status": "Infeasible: no feasible sample among 3 decoded states (3 reads); lowest-energy sample violates: balance=False, lines=True, bounds=False",
+    "cost": 17270.0,
+    "raw_feasible_pct": 0.0,
+    "final_feasible_pct": 0.0,
+    "seconds": 0.050394535064697266
+   },
+   {
+    "configuration": "seed=None",
+    "status": "Success",
+    "cost": 17610.0,
+    "raw_feasible_pct": 83.75,
+    "final_feasible_pct": 83.75,
+    "seconds": 0.05008077621459961
+   },
+   {
+    "configuration": "num_reads=1",
+    "status": "Success",
+    "cost": 22290.0,
+    "raw_feasible_pct": 100.0,
+    "final_feasible_pct": 100.0,
+    "seconds": 0.0283815860748291
+   },
+   {
+    "configuration": "num_sweeps=1 (barely annealed)",
+    "status": "Success",
+    "cost": 19770.0,
+    "raw_feasible_pct": 16.25,
+    "final_feasible_pct": 16.25,
+    "seconds": 0.03812813758850098
+   },
+   {
+    "configuration": "num_reads=400, num_sweeps=1000",
+    "status": "Success",
+    "cost": 17670.0,
+    "raw_feasible_pct": 82.25,
+    "final_feasible_pct": 82.25,
+    "seconds": 0.4404325485229492
+   },
+   {
+    "configuration": "mw_precision=20",
+    "status": "Success",
+    "cost": 17760.0,
+    "raw_feasible_pct": 73.75,
+    "final_feasible_pct": 73.75,
+    "seconds": 0.046750545501708984
+   },
+   {
+    "configuration": "tighten_bounds=False",
+    "status": "Success",
+    "cost": 17730.0,
+    "raw_feasible_pct": 86.25,
+    "final_feasible_pct": 86.25,
+    "seconds": 0.035637855529785156
+   },
+   {
+    "configuration": "penalty_safety=2.0",
+    "status": "Success",
+    "cost": 17710.0,
+    "raw_feasible_pct": 96.25,
+    "final_feasible_pct": 96.25,
+    "seconds": 0.05609393119812012
+   },
+   {
+    "configuration": "encoding=unary",
+    "status": "Success",
+    "cost": 18210.0,
+    "raw_feasible_pct": 100.0,
+    "final_feasible_pct": 100.0,
+    "seconds": 0.5963976383209229
+   },
+   {
+    "configuration": "encoding=bounded",
+    "status": "Success",
+    "cost": 18910.0,
+    "raw_feasible_pct": 97.5,
+    "final_feasible_pct": 97.5,
+    "seconds": 0.06702375411987305
+   },
+   {
+    "configuration": "formulation=dc_theta",
+    "status": "Success",
+    "cost": 18710.0,
+    "raw_feasible_pct": 3.75,
+    "final_feasible_pct": 3.75,
+    "seconds": 0.08739948272705078
+   }
+  ],
+  "brute_force": {
+   "precision": 100.0,
+   "n_variables": 13,
+   "ground_energy": 15796.8949321709,
+   "unique_ground": false,
+   "exact_best_feasible_cost": 18000.0,
+   "continuous_reference": 17479.896925616482,
+   "solver_best_feasible_cost": 18000.0
+  },
+  "networks": [
+   {
+    "network": "case4gs",
+    "status": "Infeasible: no feasible sample among 1 decoded states (200 reads); lowest-energy sample violates: balance=True, lines=False, bounds=False",
+    "cost": 31000.0,
+    "classical_reference": null,
+    "gap_pct": null,
+    "raw_feasible_pct": 0.0,
+    "lowest_energy_state_feasible": false
+   },
+   {
+    "network": "case5",
+    "status": "Success",
+    "cost": 17710.0,
+    "classical_reference": 17479.896925616482,
+    "gap_pct": 1.3163869064142255,
+    "raw_feasible_pct": 88.0,
+    "lowest_energy_state_feasible": false
+   },
+   {
+    "network": "case9",
+    "status": "Infeasible: no feasible sample among 196 decoded states (200 reads); lowest-energy sample violates: balance=True, lines=False, bounds=False",
+    "cost": 5106.5,
+    "classical_reference": 5216.0266077472725,
+    "gap_pct": -2.0998092223033242,
+    "raw_feasible_pct": 0.0,
+    "lowest_energy_state_feasible": false
+   },
+   {
+    "network": "case14",
+    "status": "Failed: Transformer 0 requires a tap or phase-shift DC model",
+    "cost": null,
+    "classical_reference": 7642.593734939246,
+    "gap_pct": null,
+    "raw_feasible_pct": null,
+    "lowest_energy_state_feasible": null
+   },
+   {
+    "network": "case30",
+    "status": "Infeasible: no feasible sample among 200 decoded states (200 reads); lowest-energy sample violates: balance=True, lines=False, bounds=False",
+    "cost": 574.086,
+    "classical_reference": 565.2059663999223,
+    "gap_pct": 1.5711146251054358,
+    "raw_feasible_pct": 0.0,
+    "lowest_energy_state_feasible": false
+   }
+  ]
+ }
+}
