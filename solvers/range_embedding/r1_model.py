@@ -1,6 +1,7 @@
 """Physical representations of a logical BQM on a fixed minor embedding.
 
     model = PhysicalModel(logical_bqm, hardware, embedding)
+    reference = model.ocean()
     base = model.allocate(fields="random", couplers="level", seed=7)
     other = model.shuffle(base, seed=8)
     cycle = model.program(other, config, seed=9)
@@ -21,7 +22,7 @@ from solvers.simulated_quantum_annealing.s1_hardware import (
     Hardware, ProgrammedProblem, Programmer, ProgrammingConfig,
 )
 from solvers.simulated_quantum_annealing.s2_embedding import (
-    EmbeddedProblem, chain_strengths, source_graph, validate_embedding,
+    EmbeddedProblem, build_embedding, chain_strengths, source_graph, validate_embedding,
 )
 
 
@@ -84,6 +85,10 @@ class PhysicalModel:
         j_peak = max((abs(self.logical.get_quadratic(*edge)) / len(sites)
                       for edge, sites in self.couplers.items()), default=0.)
         self.level = max(h_peak / self.rho, j_peak)
+
+    def ocean(self, *, chain_strength=None) -> EmbeddedProblem:
+        """Build the emulator's reference allocation on this exact embedding."""
+        return build_embedding(self.logical, self.hardware, self.embedding, chain_strength=chain_strength)
 
     def _build(self, h, J, strengths, builder):
         # Do not create inactive edges. The emulator adds ICE to every
@@ -164,6 +169,16 @@ class PhysicalModel:
         )
 
 
+def programmed_arrays(problem: EmbeddedProblem, cycle: ProgrammedProblem, stage="corrected"):
+    """Read one stage in the original spin frame, retaining physical energy units."""
+    if cycle.ideal is not problem.ideal:
+        raise ValueError("Use the candidate that produced this programming cycle")
+    if stage not in ("ideal", "target", "scaled", "quantised", "corrected", "noisy"):
+        raise ValueError(f"Unknown programming stage {stage!r}")
+    ar = getattr(cycle, stage)
+    return ar if stage == "ideal" or cycle.gauge is None else ar.gauge(cycle.gauge)
+
+
 def reconstruct(problem: EmbeddedProblem, cycle: ProgrammedProblem,
                 stage="corrected", *, original_units=False) -> dimod.BinaryQuadraticModel:
     """Recover intact-chain logical coefficients in the original spin frame.
@@ -173,14 +188,7 @@ def reconstruct(problem: EmbeddedProblem, cycle: ProgrammedProblem,
     arbitrary constant is anchored to the corresponding logical offset, so
     chain energy shifts cannot enter a landscape comparison.
     """
-    if cycle.ideal is not problem.ideal:
-        raise ValueError("Use the candidate that produced this programming cycle")
-    if stage not in ("ideal", "target", "scaled", "quantised", "corrected", "noisy"):
-        raise ValueError(f"Unknown programming stage {stage!r}")
-    ar = getattr(cycle, stage)
-    if stage != "ideal" and cycle.gauge is not None:
-        ar = ar.gauge(cycle.gauge)
-    effective = problem.effective_logical(ar)
+    effective = problem.effective_logical(programmed_arrays(problem, cycle, stage))
     scale = 1. if stage in ("ideal", "target") else cycle.factor
     effective.offset = problem.logical.offset * scale
     if original_units:
@@ -198,6 +206,9 @@ if __name__ == "__main__":
         {"x": 0.4, "y": -0.1}, {("x", "y"): -1.5}, offset=2.5,
     )
     model = PhysicalModel(logical, hw, {"x": [a, b], "y": [c]})
+    reference = model.ocean(chain_strength=3.)
+    np.testing.assert_allclose([reference.physical.get_quadratic(q, c) for q in (a, b)], [-.75, -.75])
+    assert reference.physical.get_quadratic(a, b) == -3.
     sites = model.couplers["x", "y"]
     assert len(sites) == 2
     assert len(model.chain_edges["x"]) == 1
@@ -244,6 +255,9 @@ if __name__ == "__main__":
     # recover the input coefficients and offset.
     mixed = model.allocate(fields="random", couplers="level", chain_strength=3., seed=7)
     cycle = model.program(mixed, gauge=[1, -1, 1])
+    np.testing.assert_allclose(programmed_arrays(mixed, cycle).J, mixed.ideal.J * cycle.factor)
+    with np.testing.assert_raises(ValueError):
+        programmed_arrays(reference, cycle)
     for original_units in (False, True):
         recovered = reconstruct(mixed, cycle, original_units=original_units)
         scale = 1. if original_units else cycle.factor

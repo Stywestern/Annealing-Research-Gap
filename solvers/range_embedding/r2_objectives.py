@@ -3,6 +3,12 @@ r2_objectives.py
 
 Mathematical properties of physical Ising representations.
 
+Primary search objective (lower is better)
+------------------------------------------
+    objective = EmbeddingObjective(model, config)
+    loss = objective(candidate)
+    pareto_point = objective.measure(candidate).pareto
+
 Research Question A
 -------------------
 Which measurable properties of an embedding and its coefficient
@@ -14,10 +20,12 @@ Metric groups
 R : Range and hardware utilization
 Q : Coefficient resolution
 L : Logical energy landscape distortion
+D : Signed energy gaps and physical distinguishability
 C : Chain loads and stability
 
 This module does not perform embedding search, sampling,
-solution decoding or statistical evaluation.
+solution decoding or statistical evaluation. Exact gaps require reference
+states for evaluation. Move errors use only the two logical Hamiltonians.
 
 Run directly from the project root:
 
@@ -27,6 +35,13 @@ Run directly from the project root:
 from __future__ import annotations
 
 from itertools import combinations
+from typing import NamedTuple
+
+if __name__ == "__main__" and not __package__:
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import dimod
 import numpy as np
@@ -35,7 +50,7 @@ from solvers.simulated_quantum_annealing.s1_hardware import (
     Hardware, Programmer, ProgrammingConfig, ProgrammedProblem, dynamic_range,
 )
 from solvers.simulated_quantum_annealing.s2_embedding import EmbeddedProblem
-from solvers.range_embedding.r1_model import PhysicalModel, reconstruct
+from solvers.range_embedding.r1_model import PhysicalModel, programmed_arrays, reconstruct
 
 
 # ============================================================================
@@ -253,6 +268,13 @@ def resolution_metrics(problem: EmbeddedProblem, cycle: ProgrammedProblem, stage
 # 4. Logical coefficient representation
 # ============================================================================
 
+def _check_spins(reference, actual):
+    if reference.vartype is not dimod.SPIN or actual.vartype is not dimod.SPIN:
+        raise ValueError("Both logical models must use SPIN variables")
+    if set(reference.variables) != set(actual.variables):
+        raise ValueError("Logical models must have identical variable sets")
+
+
 def logical_vectors(reference, actual):
     """
     Convert two logical SPIN BQMs into aligned coefficient vectors.
@@ -266,13 +288,8 @@ def logical_vectors(reference, actual):
     Constant offsets are excluded because they do not affect
     relative energies or the ordering of logical configurations.
     """
-    if (reference.vartype is not dimod.SPIN or actual.vartype is not dimod.SPIN):
-        raise ValueError("Both logical models must use SPIN variables")
-
+    _check_spins(reference, actual)
     variables = list(reference.variables)
-
-    if set(variables) != set(actual.variables):
-        raise ValueError("Logical models must have identical variable sets")
 
     index = {v: i for i, v in enumerate(variables)}
     edges = {}
@@ -435,7 +452,69 @@ def landscape_metrics(problem: EmbeddedProblem, cycle: ProgrammedProblem, stage=
 
 
 # ============================================================================
-# 6. Chain loads
+# 6. Physical distinguishability
+# ============================================================================
+
+def _thermal_scale(scale, beta):
+    if not np.isfinite(scale) or scale <= 0 or not np.isfinite(beta) or beta < 0:
+        raise ValueError("Expected finite scale > 0 and beta >= 0")
+    return float(scale * beta)
+
+
+def distinguishability(energy, ground, target, rival, *, scale, beta):
+    """D1. Evaluate known states using programmed energies in original units.
+
+    ground marks the original optima. The pair follows a fixed rival, while
+    the margin compares the best original optimum with its closest competitor.
+    Positive beta gaps favor the original solution at intact-chain equilibrium.
+    """
+    energy = np.asarray(energy, dtype=float)
+    ground = np.asarray(ground, dtype=bool)
+    if energy.ndim != 1 or energy.shape != ground.shape or not np.isfinite(energy).all():
+        raise ValueError("Expected a finite energy vector and a matching ground mask")
+    if not (0 <= target < energy.size and 0 <= rival < energy.size and ground[target] and not ground[rival]):
+        raise ValueError("Choose an original optimum and a nonoptimal rival")
+    factor = _thermal_scale(scale, beta)
+    gap = float(energy[rival] - energy[target])
+    margin = float(energy[~ground].min() - energy[ground].min())
+    return dict(pair_gap=gap, margin=margin, beta_gap=factor * gap, beta_margin=factor * margin)
+
+
+def move_gap_metrics(reference, actual, before, *, scale, beta):
+    """D2. Compare a specified spin flip across all settings of the other spins.
+
+    Use logical SPIN models in original units, e.g. reconstruct(..., original_units=True).
+    Flip all spins in before, such as {i: 1, j: -1} for an exchange. The gap is
+    E(after) - E(before). Internal couplings cancel, so each gap is affine in
+    the free spins. Its coefficient norm gives the exact RMS over uniform free
+    spins and its absolute coefficient sum gives the worst absolute value.
+    These contexts include infeasible states. No optimum or samples are needed.
+    """
+    _check_spins(reference, actual)
+    if not before or any(v not in reference.variables or s not in (-1, 1) for v, s in before.items()):
+        raise ValueError("Specify one or more known spins with values -1 or +1")
+
+    factor = _thermal_scale(scale, beta)
+    free = [v for v in reference.variables if v not in before]
+
+    def coefficients(bqm):
+        constant = sum(s * bqm.get_linear(v) for v, s in before.items())
+        external = [sum(s * bqm.get_quadratic(v, u, default=0.) for v, s in before.items()) for u in free]
+        return -2. * np.array([constant, *external], dtype=float)
+
+    ideal, realized = coefficients(reference), coefficients(actual)
+    error = realized - ideal
+    ideal_radius = np.abs(ideal[1:]).sum()
+    radius = np.abs(realized[1:]).sum()
+    return dict(ideal_gap_min=float(ideal[0] - ideal_radius), ideal_gap_max=float(ideal[0] + ideal_radius),
+                ideal_gap_mean=float(ideal[0]), gap_mean=float(realized[0]),
+                gap_error_rms=float(np.linalg.norm(error)), gap_error_max=float(np.abs(error).sum()),
+                beta_gap_min=float(factor * (realized[0] - radius)),
+                beta_gap_max=float(factor * (realized[0] + radius)))
+
+
+# ============================================================================
+# 7. Chain loads
 # ============================================================================
 
 def qubit_loads(problem: EmbeddedProblem):
@@ -494,7 +573,7 @@ def chain_metrics(problem: EmbeddedProblem):
 
 
 # ============================================================================
-# 7. Chain cut stability
+# 8. Chain cut stability
 # ============================================================================
 
 def coefficient_quantiles(values):
@@ -527,57 +606,77 @@ def chain_cut_ratios(problem: EmbeddedProblem, max_chain_length=16, *, unit_bond
 
     Complexity is exponential in individual chain length.
     """
-    ar = problem.ideal
     load, _ = qubit_loads(problem)
-    n = len(problem.variables)
-
-    positions = [[] for _ in range(n)]
-    bonds = [[] for _ in range(n)]
-
-    for q, owner in enumerate(problem.owner):
-        positions[owner].append(q)
-
-    for k in np.flatnonzero(problem.is_chain):
-        q = int(ar.rows[k])
-        r = int(ar.cols[k])
-        owner = int(problem.owner[q])
-        if ar.J[k] != 0:
-            bonds[owner].append((q, r, 1. if unit_bonds else abs(float(ar.J[k]))))
-
-    results = {}
-
-    for i, variable in enumerate(problem.variables):
-        chain = positions[i]
-
-        if len(chain) <= 1:
-            results[variable] = 0.0
-            continue
-
-        if len(chain) > max_chain_length:
-            raise ValueError(
-                f"Chain {variable!r} has length {len(chain)}. "
-                f"Exact cut enumeration is limited to "
-                f"{max_chain_length} qubits."
-            )
-        worst = 0.0
-
-        # Fix the first qubit on the complementary side.
-        # This avoids evaluating both S and its complement.
-        remaining = chain[1:]
-
-        for size in range(1, len(remaining) + 1):
-            for subset in combinations(remaining, size):
-                side = set(subset)
-                left_load = sum(load[q] for q in side)
-                right_load = sum(load[q] for q in chain if q not in side)
-
-                capacity = sum(strength for q, r, strength in bonds[i] if (q in side) != (r in side))
-
-                ratio = safe_ratio(min(left_load, right_load), capacity)
-                worst = max(worst, ratio)
-        results[variable] = worst
-
+    results = dict.fromkeys(problem.variables, 0.)
+    for variable, left, right, capacity in _chain_cuts(problem, problem.ideal, max_chain_length, unit_bonds):
+        ratio = safe_ratio(min(load[left].sum(), load[right].sum()), capacity)
+        results[variable] = max(results[variable], ratio)
     return results
+
+
+def _chain_cuts(problem, ar, max_chain_length, unit_bonds=False):
+    """Fix the first qubit on the right to enumerate each cut once."""
+    chains = [[] for _ in problem.variables]
+    bonds = [[] for _ in problem.variables]
+    for q, owner in enumerate(problem.owner):
+        chains[owner].append(q)
+    for k in np.flatnonzero(problem.is_chain):
+        q, r = ar.rows[k], ar.cols[k]
+        if ar.J[k] > 0:
+            raise ValueError("Use ferromagnetic bonds in the original spin frame")
+        if ar.J[k] < 0:
+            bonds[problem.owner[q]].append((q, r, 1. if unit_bonds else -ar.J[k]))
+
+    for variable, chain, edges in zip(problem.variables, chains, bonds):
+        if len(chain) > max_chain_length:
+            raise ValueError(f"Chain {variable!r} has length {len(chain)}, exceeding the limit {max_chain_length}")
+        for size in range(1, len(chain)):
+            for side in combinations(chain[1:], size):
+                capacity = sum(w for q, r, w in edges if (q in side) != (r in side))
+                yield variable, list(side), [q for q in chain if q not in side], capacity
+
+
+def placement_loads(problem: EmbeddedProblem, ar, max_chain_length=16):
+    """C4. Worst cut loads per chain on ideal or programmed physical arrays.
+
+    Use the original spin frame. Absolute load treats external terms separately.
+    RMS and imbalance assume independent, unbiased, intact neighboring spins.
+    Their signed contributions must be grouped by logical neighbor first.
+    A cut with no surviving bond gets infinite ratios. Singletons are excluded.
+    """
+    ideal = problem.ideal
+    if (ar.labels != ideal.labels or not np.array_equal(ar.rows, ideal.rows)
+            or not np.array_equal(ar.cols, ideal.cols)):
+        raise ValueError("The supplied model has a different physical structure")
+
+    owner = problem.owner
+    force = np.zeros((len(owner), len(problem.variables) + 1))
+    force[:, -1] = ar.h
+    load = np.abs(ar.h)
+    for k in np.flatnonzero(~problem.is_chain):
+        q, r, j = ar.rows[k], ar.cols[k], ar.J[k]
+        force[q, owner[r]] += j
+        force[r, owner[q]] += j
+        load[q] += abs(j)
+        load[r] += abs(j)
+
+    worst = {}
+    for variable, left, right, capacity in _chain_cuts(problem, ar, max_chain_length):
+        if capacity == 0:
+            worst[variable] = np.full(3, np.inf)
+            continue
+        a, b = force[left].sum(axis=0), force[right].sum(axis=0)
+        scores = np.array([min(load[left].sum(), load[right].sum()),
+                           min(np.linalg.norm(a), np.linalg.norm(b)),
+                           np.linalg.norm(a - b) / 2]) / capacity
+        worst[variable] = np.maximum(worst.get(variable, 0.), scores)
+
+    metrics = ("absolute", "rms", "imbalance")
+    values = np.asarray(list(worst.values()) or [[0., 0., 0.]])
+    summary = {f"{stat}_{metric}": float(value) for stat, reduce in (("max", np.max), ("mean", np.mean))
+               for metric, value in zip(metrics, reduce(values, axis=0))}
+    summary["per_chain"] = {v: dict(zip(metrics, map(float, row))) for v, row in worst.items()}
+    return summary
 
 
 def cut_metrics(problem: EmbeddedProblem, max_chain_length=16):
@@ -599,19 +698,99 @@ def cut_metrics(problem: EmbeddedProblem, max_chain_length=16):
 
 
 # ============================================================================
-# 8. Combined mathematical evaluation
+# 8. Primary search objective
+# ============================================================================
+
+def _check_bounds(min_scale, max_imbalance):
+    if not np.isfinite(min_scale) or min_scale < 0 or np.isnan(max_imbalance) or max_imbalance < 0:
+        raise ValueError("Use a finite nonnegative scale floor and a nonnegative imbalance limit")
+
+
+class ObjectiveValues(NamedTuple):
+    """Deterministic, post-DAC measurements for one allocation and programming setup."""
+    error: float
+    max_imbalance: float
+    scale: float
+
+    @property
+    def pareto(self):
+        """Three minimization coordinates for a Pareto search."""
+        return self.error, self.max_imbalance, -self.scale
+
+    def loss(self, *, min_scale, max_imbalance):
+        """Apply bounds to live or saved measurements. A disconnected cut always fails."""
+        _check_bounds(min_scale, max_imbalance)
+        if not np.isfinite(self).all() or self.scale <= 0 or self.error < 0 or self.max_imbalance < 0:
+            return np.inf
+        if self.scale < min_scale * (1 - 1e-12) or self.max_imbalance > max_imbalance * (1 + 1e-12) + 1e-15:
+            return np.inf
+        # Roundoff alone must not rank equivalent continuous representations.
+        return 0. if self.error <= 1e-14 else self.error
+
+
+def objective_values(problem: EmbeddedProblem, cycle: ProgrammedProblem, *, max_chain_length=16):
+    """Reuse one corrected cycle for both logical distortion and physical chain forces."""
+    ar = programmed_arrays(problem, cycle)
+    actual = problem.effective_logical(ar)
+    reference, realized = logical_vectors(problem.logical, actual)
+    error = normalized_error(reference, realized * (1. / cycle.factor))
+    loads = placement_loads(problem, ar, max_chain_length)
+    return ObjectiveValues(error, loads["max_imbalance"], cycle.factor)
+
+
+class EmbeddingObjective:
+    """Minimize normalized error subject to a scale floor and an imbalance ceiling.
+
+    Omitted bounds use Ocean on the initial model. Construct once per logical
+    problem and reuse across layouts so the constraints stay fixed. Supply both
+    bounds explicitly to bypass calibration. A rejected candidate costs +inf.
+    Only DAC and group correction enter the score. No sampling or ICE is needed.
+    """
+
+    def __init__(self, model: PhysicalModel, config: ProgrammingConfig | None = None, *,
+                 min_scale=None, max_imbalance=None, max_chain_length=16):
+        config = config or ProgrammingConfig()
+        clean = ProgrammingConfig(dac_step_h=config.dac_step_h, dac_step_j=config.dac_step_j)
+        self.programmer = Programmer(model.hardware, clean)
+        self.max_chain_length = max_chain_length
+        if min_scale is None or max_imbalance is None:
+            baseline = self.measure(model.ocean())
+            if min_scale is None:
+                min_scale = baseline.scale
+            if max_imbalance is None:
+                max_imbalance = baseline.max_imbalance
+        _check_bounds(min_scale, max_imbalance)
+        self.min_scale = float(min_scale)
+        self.max_imbalance = float(max_imbalance)
+
+    def measure(self, problem: EmbeddedProblem) -> ObjectiveValues:
+        cycle = self.programmer.program(problem.ideal)
+        return objective_values(problem, cycle, max_chain_length=self.max_chain_length)
+
+    def loss(self, values: ObjectiveValues) -> float:
+        """Apply this search's fixed bounds without programming again."""
+        return values.loss(min_scale=self.min_scale, max_imbalance=self.max_imbalance)
+
+    def __call__(self, problem: EmbeddedProblem) -> float:
+        return self.loss(self.measure(problem))
+
+
+# ============================================================================
+# 9. Combined mathematical evaluation
 # ============================================================================
 
 def evaluate(
     problem: EmbeddedProblem, hardware: Hardware, cycle: ProgrammedProblem | None = None,
-    *, include_cuts=False, include_noise=False, max_chain_length=16,
+    *, include_cuts=False, include_noise=False, max_chain_length=16, include_objective=True,
 ):
     """
     Calculate candidate properties without running a sampler.
 
     A programming cycle is optional.
 
-    Expensive chain-cut enumeration is disabled by default.
+    A cycle adds the primary objective components. With include_cuts, also
+    report ideal certificates and the individual programmed chain loads.
+    Disable both options to skip exponential cut enumeration on long chains.
     """
     results = {"range": range_metrics(problem, hardware), "chains": chain_metrics(problem)}
 
@@ -621,6 +800,13 @@ def evaluate(
     if cycle is not None:
         results["resolution"] = resolution_metrics(problem, cycle, stage="corrected")
         results["landscape"] = landscape_metrics(problem, cycle, stage="corrected")
+        if include_objective or include_cuts:
+            loads = placement_loads(problem, programmed_arrays(problem, cycle), max_chain_length)
+            if include_objective:
+                error = results["landscape"]["normalized_error"]
+                results["objective"] = ObjectiveValues(error, loads["max_imbalance"], cycle.factor)._asdict()
+            if include_cuts:
+                results["programmed_cuts"] = loads
 
         if include_noise:
             results["landscape_noisy"] = landscape_metrics(problem, cycle, stage="noisy")
@@ -629,7 +815,7 @@ def evaluate(
 
 
 # ============================================================================
-# 9. Module checks
+# 10. Module checks
 # ============================================================================
 
 if __name__ == "__main__":
@@ -740,6 +926,36 @@ if __name__ == "__main__":
     print("Maximum observed error:", np.max(np.abs(E1 - E2)))
     print("Theoretical bound:", energy_error_bound(x, y))
 
+    # A chosen pair can remain ordered while a different competitor wins.
+    gaps = distinguishability([2., 1., 4., 0.], [True, True, False, False], 0, 2, scale=.25, beta=2.)
+    assert gaps == dict(pair_gap=2., margin=-1., beta_gap=1., beta_margin=-.5)
+
+    # Identical coupling rows cancel in an exchange. Unequal rounding can reverse it.
+    dispatch = dimod.BinaryQuadraticModel.from_ising({"i": 101., "j": 105., "k": 1.},
+                                                     {("i", "k"): 75., ("j", "k"): 75.})
+    rounded = dispatch.copy()
+    rounded.set_quadratic("i", "k", 80.)
+    swap = move_gap_metrics(dispatch, rounded, {"i": 1, "j": -1}, scale=.5, beta=2.)
+    assert swap["ideal_gap_min"] == swap["ideal_gap_max"] == 8.
+    assert swap["beta_gap_min"] == -2. and swap["beta_gap_max"] == 18.
+
+    # Independently enumerate the contexts of a single flip, an exchange and a full flip.
+    for move in ({"b": -1}, {"a": 1, "b": -1}, {"a": 1, "b": -1, "c": 1}):
+        scores = move_gap_metrics(first, altered, move, scale=.25, beta=2.)
+        cols = [labels.index(v) for v in move]
+        before = states[(states[:, cols] == list(move.values())).all(axis=1)]
+        after = before.copy()
+        after[:, cols] *= -1
+        original, realized = [bqm.energies((after, labels)) - bqm.energies((before, labels))
+                              for bqm in (first, altered)]
+        error = realized - original
+        np.testing.assert_allclose([scores["ideal_gap_mean"], scores["gap_mean"]],
+                                   [original.mean(), realized.mean()], atol=1e-12)
+        np.testing.assert_allclose([scores["gap_error_rms"], scores["gap_error_max"]],
+                                   [np.sqrt(np.mean(error**2)), max_abs(error)], atol=1e-12)
+        np.testing.assert_allclose([scores["beta_gap_min"], scores["beta_gap_max"]],
+                                   [.5 * realized.min(), .5 * realized.max()], atol=1e-12)
+
     # ------------------------------------------------------------------------
     # Small physical representation
     # ------------------------------------------------------------------------
@@ -779,6 +995,13 @@ if __name__ == "__main__":
     assert np.isclose(cuts["max_cut_ratio"], 0.75)
     assert cuts["ground_state_integrity_certified"]
     assert chain_cut_ratios(candidate, unit_bonds=True) == {"x": 3., "y": 0.}
+    loads = placement_loads(candidate, candidate.ideal)
+    assert set(loads["per_chain"]) == {"x"}
+    assert loads["max_absolute"] == cuts["max_cut_ratio"]
+    assert np.isclose(loads["mean_rms"], np.sqrt(5.) / 4.)
+    assert loads["max_imbalance"] == 0.
+    disconnected = candidate.ideal.with_values(J=np.where(candidate.is_chain, 0., candidate.ideal.J))
+    assert np.isinf(placement_loads(candidate, disconnected)["max_absolute"])
     assert coefficient_quantiles([-4., 0., 2.])["p50"] == 3.
     assert coefficient_quantiles([0.])["p99"] is None
 
@@ -817,6 +1040,11 @@ if __name__ == "__main__":
     assert np.isclose(ideal_metrics["shape_loss"], 0.0)
     assert np.isclose(ideal_metrics["landscape_correlation"], 1.0)
 
+    # A reversal on one endpoint changes the sign of a chain bond in hardware coordinates.
+    gauge = [-1 if q == a else 1 for q in candidate.ideal.labels]
+    gauged = evaluate(candidate, hw, model.program(candidate, gauge=gauge), include_cuts=True)
+    assert np.isclose(gauged["programmed_cuts"]["max_absolute"], cuts["max_cut_ratio"])
+
     print(json.dumps(ideal_metrics, indent=2))
 
     # ------------------------------------------------------------------------
@@ -836,6 +1064,11 @@ if __name__ == "__main__":
     assert metrics["landscape"]["logical_erased"] == 2
     assert metrics["landscape"]["normalized_error"] > 0.0
     assert metrics["landscape"]["shape_loss"] > 0.0
+    assert np.isclose(metrics["programmed_cuts"]["max_absolute"], .5)
+    effective = reconstruct(candidate, cycle, original_units=True)
+    exchange = move_gap_metrics(logical, effective, {"x": -1, "y": 1}, scale=cycle.factor, beta=2.)
+    assert np.isclose(exchange["gap_error_rms"], 5.)
+    assert exchange["beta_gap_min"] == exchange["beta_gap_max"] == 0.
 
     print("\nResolution")
     print(json.dumps(metrics["resolution"], indent=2))
@@ -843,4 +1076,32 @@ if __name__ == "__main__":
     print("\nLandscape")
     print(json.dumps(metrics["landscape"], indent=2))
 
+    # The concentrated field survives rounding but pulls more on one chain end.
+    concentrated = model.allocate(fields="concentrated", chain_strength=4.)
+    strong = model.allocate(chain_strength=8.)
+    broken = model.allocate(chain_strength=.125)
+    objective = EmbeddingObjective(model, config, min_scale=.5, max_imbalance=.25)
+    uniform = objective.measure(candidate)
+    shifted = objective.measure(concentrated)
+    np.testing.assert_allclose(uniform, [np.sqrt(4.25) / 4.5, 0., .5])
+    np.testing.assert_allclose(shifted.pareto, [1 / 9, .25, -.5])
+    np.testing.assert_allclose(objective_values(candidate, cycle), ObjectiveValues(**metrics["objective"]))
+    assert objective(concentrated) < objective(candidate)
+    assert np.isinf(shifted.loss(min_scale=.5, max_imbalance=.24))
+    with np.testing.assert_raises(ValueError):
+        shifted.loss(min_scale=np.nan, max_imbalance=.25)
+    assert np.isinf(objective(strong))  # Insufficient scale.
+    assert np.isinf(objective(broken))  # Chain bond rounded to zero.
+    strict = EmbeddingObjective(model, config)
+    assert np.isfinite(strict(model.ocean())) and np.isinf(strict(concentrated))
+    assert EmbeddingObjective(model)(candidate) == 0.
+
+    # Reuse an existing gauged cycle. Only its corrected coefficients enter the score.
+    noisy = ProgrammingConfig(dac_step_h=1., dac_step_j=.25, ice_sigma_h=.1, ice_sigma_j=.1)
+    gauged_cycle = model.program(concentrated, noisy, gauge=gauge, seed=42)
+    values = objective_values(concentrated, gauged_cycle)
+    check = evaluate(concentrated, hw, gauged_cycle)
+    np.testing.assert_allclose(values, ObjectiveValues(**check["objective"]))
+    assert EmbeddingObjective(model, noisy, min_scale=.5, max_imbalance=.25)(concentrated) == objective(concentrated)
+    print("\nObjective values", uniform, shifted)
     print("\nAll r2_objectives checks passed.")

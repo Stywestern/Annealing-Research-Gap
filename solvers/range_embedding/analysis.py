@@ -4,6 +4,8 @@ Choose the saved experiment in the execution block at the bottom.
 """
 
 import json
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 if __name__ == "__main__" and not __package__:
@@ -14,8 +16,13 @@ if __name__ == "__main__" and not __package__:
 import numpy as np
 import pandas as pd
 
-from .demonstration_v1 import ROOT, database, experiments, get, profile_name
-from .r5_evaluation import compare_objective
+from .demonstration_v1 import (
+    CD_DELTA, CD_ROOT, CD_STUDY, CD_WIDTHS, cd_panel, cd_programs, cd_rules, extend_chain,
+    ARCHIVE, ROOT, SELECTOR_METRICS, STUDY, STUDY_WIDTHS, database, exchange_probes, experiments,
+    get, profile_name, programmed_id, programming, score_tie, study_cases, study_scores, unpack,
+)
+from .r2_objectives import ObjectiveValues
+from .r5_evaluation import Spectrum, benchmark, compare_objective
 
 
 def flatten(record, prefix=""):
@@ -218,7 +225,8 @@ def sampling_section(lines, paired, reads, controls, results, sweep, moves, delt
     lines.extend([
         "## 5. What happens when chains can break?",
         f"{paired.id.nunique()} sampled candidates with complete seed blocks. "
-        f"Each block uses {len(setup['seeds'])} seed(s) and {setup['reads']} reads per seed. "
+        f"Each block uses {len(setup['seeds'])} seed(s), {setup['reads']} reads per seed "
+        f"and {setup['sweeps']} sweeps per read. "
         "These averages include targeted candidates. They describe this selection only.",
         "S0 is the unembedded reference. S1 and S2 enforce intact chains with continuous and rounded "
         "coefficients respectively. S4 and S5 sample the corresponding physical models. "
@@ -238,7 +246,10 @@ def sampling_section(lines, paired, reads, controls, results, sweep, moves, delt
     if "cost_regret_pct" in paired:
         costs = pooled_costs(paired, cond).reset_index()
         lines.extend([
-            "### What did the feasible reads cost?",
+            "### How often was a feasible read optimal, and what did the others cost?",
+            "opt_given_feasible_pct is 100 times ground_reads divided by feasible_reads. "
+            "This separates finding any feasible dispatch from choosing the cheapest one. "
+            "A high conditional rate can still give very few hits overall.",
             "Cost regret is 100 times the excess over the cheapest feasible cost divided by the "
             "difference between the most and least expensive feasible costs. Zero is optimal. "
             "Regret and G1 output pool feasible reads only. A missing value means no feasible reads.",
@@ -430,6 +441,111 @@ def fixed_strength_section(cohort, recipes, lines, export):
     ])
 
 
+def paired_effects(frame, keys, outcomes, seeds):
+    """Summarize matched differences without treating spin reassignments as independent minors."""
+    group = [*keys, "seed", "minor"]
+    minor = frame.topology.str.replace(r"_m\d+$", "", regex=True)
+    cells = frame.assign(minor=minor).groupby(group)[outcomes].mean().reset_index()
+    first = seeds[:len(seeds) // 2]
+    rows = []
+    for labels, block in cells.groupby(keys):
+        by_seed = block.groupby("seed")[outcomes].mean()
+        by_minor = block.groupby("minor")[outcomes].mean()
+        for metric in outcomes:
+            values = by_seed[metric].dropna()
+            minors = by_minor[metric].dropna()
+            a = values.index.isin(first)
+            rows.append(dict(zip(keys, labels), outcome=metric,
+                             first=values[a].mean(), second=values[~a].mean(), mean=values.mean(),
+                             seed_sd=values.std(), positive_seeds=(values > 1e-10).sum(), seeds=len(values),
+                             positive_minors=(minors > 1e-10).sum(), minors=len(minors)))
+    return pd.DataFrame(rows)
+
+
+def replication_section(cohort, reads, recipes, setup, lines, export, summary):
+    """Test a frozen candidate ranking on the second half of the sampling seeds."""
+    seeds = setup["seeds"]
+    if cohort.empty or len(seeds) < 2:
+        return
+    first = seeds[:len(seeds) // 2]
+    keys = ["id", "bits", "stage", "sigma"]
+    ids = recipes.loc[recipes.multiplier == 1., "id"]
+    pool = cohort.loc[cohort.id.isin(ids) & cohort.stage.isin(["S2", "S5"]), keys + ["topology"]]
+    if pool.empty:
+        return
+    metrics = ["ground_pct", "good1_pct", "feasible_pct", "intact_reads_pct"]
+    data = reads[keys + ["seed", *metrics]].merge(pool, on=keys, validate="many_to_one")
+    group = ["bits", "stage", "topology"]
+    data["half"] = np.where(data.seed.isin(first), "first", "second")
+    # Equal hit counts can differ in their last floating-point digits across seeds.
+    halves = data.groupby([*group, "id", "half"])[metrics].mean().round(10).unstack("half")
+    rows = []
+    for labels, block in halves.groupby(level=group):
+        for metric in metrics:
+            values = block[metric].dropna()
+            if len(values) < 2:
+                continue
+            a, b = values["first"], values["second"]
+            result = compare_objective(a, b, minimize=False)
+            rows.append(dict(zip(group, labels), outcome=metric, first_gain=a.max() - a.mean(),
+                             second_gain=result["selected_quality"] - result["pool_mean"], **result))
+    if not rows:
+        return
+    scores = pd.DataFrame(rows)
+    scores["spearman"] = pd.to_numeric(scores["spearman"])
+    scores["minor"] = scores.topology.str.replace(r"_m\d+$", "", regex=True)
+    export("ranking_replication", scores)
+    physical = scores[(scores.stage == "S5") & (scores.outcome == "ground_pct")]
+    results = {(r.topology, r.bits): r for r in physical.itertuples()}
+    for item in summary:
+        row = results.get((item["topology"], item["bits"]))
+        if row is not None:
+            item.update(first_gain_pp=row.first_gain, second_gain_pp=row.second_gain,
+                        repeat_rho=row.spearman)
+    by = ["bits", "stage", "outcome"]
+    gains = scores.groupby([*by, "minor"]).second_gain.mean().reset_index()
+    view = scores.groupby(by).agg(layouts=("topology", "size"), valid=("spearman", "count"),
+                                  median_rho=("spearman", "median"), first_pp=("first_gain", "mean"),
+                                  second_pp=("second_gain", "mean"))
+    view = view.join(gains.groupby(by).agg(positive_minors=("second_gain", lambda s: (s > 1e-10).sum()),
+                                         minors=("minor", "size")))
+    lines.extend([
+        "### Do the same allocations win again?",
+        f"At 1× UTC, rank candidates within each layout on seeds {first}. Evaluate those same winners "
+        f"on seeds {seeds[len(first):]}. Each outcome selects its own winners, averaging ties. "
+        "Gains are percentage points above that layout's pool mean in each half. The first gain "
+        "includes selection bias. The second measures how much survives on fresh sampling seeds.",
+        "Median rho compares the two rankings across layouts with variation in both halves. "
+        "The positive_minors column counts chain sets with positive second-half gain after averaging "
+        "their spin assignments. Both halves use the same layouts and candidate pool.",
+        table(view.reset_index()),
+    ])
+
+    # Pair widths before averaging over candidates. All rows have complete seed blocks.
+    changes = []
+    index = ["topology", "id", "stage", "sigma", "seed"]
+    for low, high in ((8, 12), (12, 16)):
+        left, right = [data[data.bits == b].set_index(index)[metrics] for b in (low, high)]
+        matched = right.index.intersection(left.index)
+        if len(matched):
+            diff = right.loc[matched] - left.loc[matched]
+            changes.append(diff.reset_index().assign(widths=f"{low} to {high}"))
+    if not changes:
+        return
+    deltas = pd.concat(changes, ignore_index=True)
+    effects = paired_effects(deltas, ["widths", "stage"], metrics, seeds)
+    effects = effects[effects.seeds > 0]
+    export("precision_replication", effects)
+    lines.extend([
+        "### Do precision gains repeat across seeds and chain sets?",
+        "Higher minus lower width in percentage points at 1× UTC, paired by candidate and seed. "
+        "Each seed averages candidates and assignments within each minor, then weights minors equally. "
+        "First and second use the same seed split as above. Seed SD describes variation across seeds "
+        "on these fixed layouts. Positive counts exclude ties.",
+        table(effects),
+    ])
+
+
 def held_out_layouts(scores, audits, lines, export):
     """Choose the load metric on other minors. Keep all reassignments of a minor together."""
     scores = scores.merge(audits[["cohort", "topology"]], on="cohort", validate="many_to_one")
@@ -506,7 +622,6 @@ def placement_section(db, setup, lines, export, summary):
     means = reads.groupby(ids).mean(numeric_only=True).drop(columns="seed").reset_index()
     if "cost_regret_pct" in reads:
         costs = pooled_costs(reads, ids)
-        costs["total_reads"] = reads.groupby(ids).reads.sum()
         means = means.drop(columns=["reads", *costs.columns], errors="ignore")
         means = means.merge(costs.reset_index(), on=ids, validate="one_to_one")
     means = models.merge(means, on=ids, suffixes=("", "_sampled"), validate="one_to_one")
@@ -613,20 +728,33 @@ def placement_section(db, setup, lines, export, summary):
 
 
 def pooled_costs(frame, keys):
-    """Pool feasible reads across seeds. An empty feasible set has undefined cost."""
+    """Sum hits before conditioning. The denominator is the number of feasible reads."""
+    counts = frame[keys + ["feasible_reads"]].copy()
+    if "total_reads" in frame:
+        counts[["total_reads", "ground_reads"]] = frame[["total_reads", "ground_reads"]]
+    else:
+        counts["total_reads"] = frame.reads
+        hits = (frame.reads * frame.ground_pct / 100).round().astype(int)
+        if "ground_reads" in frame and frame.ground_reads.fillna(hits).ne(hits).any():
+            raise ValueError("Saved optimum counts disagree with the hit rates")
+        counts["ground_reads"] = hits  # Also supports earlier quick databases.
+    if (counts.ground_reads > counts.feasible_reads).any() or (counts.feasible_reads > counts.total_reads).any():
+        raise ValueError("Invalid optimum or feasible read count")
     cols = ["cost_regret_pct", "feasible_g1_mw"]
     weighted = frame[cols].astype(float).mul(frame.feasible_reads, axis=0)
-    totals = frame[keys + ["feasible_reads"]].join(weighted).groupby(keys).sum()
-    totals[cols] = totals[cols].div(totals.feasible_reads.replace(0, np.nan), axis=0)
+    totals = counts.join(weighted).groupby(keys).sum()
+    feasible = totals.feasible_reads.replace(0, np.nan)
+    totals[cols] = totals[cols].div(feasible, axis=0)
+    totals["opt_given_feasible_pct"] = 100 * totals.ground_reads / feasible
     return totals
 
 
-def temperature_section(db, reads, programs, setup, lines, export):
+def temperature_section(db, reads, programs, setup, lines, export, price_case=None):
     """Use the same recipes and seeds at every temperature, including the nominal runs."""
     nominal = get(db, "temperature_mk")
     temperatures = [nominal, *setup["temperatures"]]
     cols = ["id", "bits", "stage", "seed", "intact_reads_pct", "ground_pct", "target_pct", "rival_pct",
-            "feasible_pct", "feasible_reads", "cost_regret_pct", "feasible_g1_mw"]
+            "reads", "feasible_pct", "feasible_reads", "cost_regret_pct", "feasible_g1_mw"]
     base = reads[reads.id.isin(programs.id) & reads.bits.isin(setup["thermal_bits"])][cols]
     extra = []
     for key, bits, temperature, seed, raw in db.execute("SELECT * FROM thermal"):
@@ -651,6 +779,10 @@ def temperature_section(db, reads, programs, setup, lines, export):
     if frame.empty:
         lines.append("Temperature controls are pending. Only complete comparisons enter the tables.")
         return pd.DataFrame()
+    if price_case is not None:
+        cols = [*keys, "temperature_mk", "seed", "target_pct", "rival_pct", "feasible_g1_mw"]
+        labels = programs[["id", "bits", "topology", "rule"]]
+        price_case["by_seed"] = frame[cols].merge(labels, on=["id", "bits"], validate="many_to_one")
     keys += ["temperature_mk", "beta"]
     metrics = ["intact_reads_pct", "ground_pct", "target_pct", "rival_pct", "feasible_pct"]
     means = frame.groupby(keys)[metrics].mean().join(pooled_costs(frame, keys)).reset_index()
@@ -658,6 +790,8 @@ def temperature_section(db, reads, programs, setup, lines, export):
     means["beta_gap"] = means.exact_beta_gap * means.beta / get(db, "beta")
     means["beta_margin"] = means.exact_beta_margin * means.beta / get(db, "beta")
     means["preference_pp"] = means.target_pct - means.rival_pct
+    if price_case is not None:
+        price_case["samples"] = means
     export("temperature_controls", means)
     groups = ["bits", "stage", "temperature_mk"]
     view = means.groupby(groups).agg(n=("id", "size"), optimum=("ground_pct", "mean"),
@@ -677,11 +811,10 @@ def temperature_section(db, reads, programs, setup, lines, export):
     return means
 
 
-def switch_section(switches, lines, folder):
+def switch_section(pair, switches, lines, folder):
     """Match by recipe and actual chain mapping across the two dispatch objectives."""
-    if not switches:
-        return
-    lines.append("## Does the programmed model respond when G1 changes price?")
+    stem = "price_switch" if pair == "narrow" else f"price_switch_{pair}"
+    lines.append(f"## Does the model respond to the {pair} G1 price change?")
     if set(switches) != {"low", "high"}:
         lines.append("Both price cases must finish stage 1 for this comparison.")
         return
@@ -699,7 +832,7 @@ def switch_section(switches, lines, folder):
     pairs["both_unique"] = (pairs.exact_margin_low > 1e-7) & (pairs.exact_margin_high > 1e-7)
     if (pairs.identical & pairs.both_correct).any() or not pairs.loc[pairs.bits == 0, "both_correct"].all():
         raise ValueError("Inconsistent programmed energy gaps for the price controls")
-    pairs.to_csv(folder / "price_switch.csv", index=False)
+    pairs.to_csv(folder / f"{stem}.csv", index=False)
     lines.extend([
         f"G1 changes from {low['price']:g} to {high['price']:g} with a common balance penalty of "
         f"{low['penalty']:.6g}. The target changes from {low['target']} to {high['target']} MW. "
@@ -720,7 +853,7 @@ def switch_section(switches, lines, folder):
         return
     runs["g1_shift_mw"] = runs.feasible_g1_mw_low - runs.feasible_g1_mw_high
     runs["response_pp"] = (runs.preference_pp_low + runs.preference_pp_high) / 2
-    runs.to_csv(folder / "price_switch_sampling.csv", index=False)
+    runs.to_csv(folder / f"{stem}_sampling.csv", index=False)
     lines.extend([
         "Positive G1 shift means higher feasible G1 output when it costs less. Only pairs with feasible "
         "reads at both prices contribute to the shift. Response is the average target-minus-rival hit "
@@ -728,6 +861,21 @@ def switch_section(switches, lines, folder):
         table(runs.groupby(["bits", "stage", "temperature_mk"]).agg(pairs=("topology", "size"),
               valid=("g1_shift_mw", "count"), g1_shift_mw=("g1_shift_mw", "mean"),
               response_pp=("response_pp", "mean")).reset_index()),
+    ])
+    by = ["bits", "stage", "temperature_mk"]
+    matched = low["by_seed"].merge(high["by_seed"], on=keys + ["stage", "temperature_mk", "seed"],
+                                   suffixes=("_low", "_high"), validate="one_to_one")
+    matched["g1_shift_mw"] = matched.feasible_g1_mw_low - matched.feasible_g1_mw_high
+    matched["response_pp"] = (matched.target_pct_low - matched.rival_pct_low
+                              + matched.target_pct_high - matched.rival_pct_high) / 2
+    effects = paired_effects(matched, by, ["g1_shift_mw", "response_pp"], low["setup"]["seeds"])
+    effects.to_csv(folder / f"{stem}_replication.csv", index=False)
+    lines.extend([
+        "### Does the price response repeat?",
+        "First and second split the configured sampling seeds in order. Each seed averages matched "
+        "controls within each physical minor, then weights minors equally. Only positive changes "
+        "count as wins. The CSV also reports G1 shifts using seeds with feasible reads at both prices.",
+        table(effects[effects.outcome == "response_pp"].drop(columns="outcome")),
     ])
 
 
@@ -805,6 +953,7 @@ def report(db, folder, echo=False, switches=None):
     setup = get(db, "sampling")
     cfg = get(db, "config")
     switch = cfg.get("switch")
+    price_case = None
     if controls_by_width:
         programs = pd.concat(controls_by_width, ignore_index=True)
         export("control_gaps", programs)
@@ -825,9 +974,11 @@ def report(db, folder, echo=False, switches=None):
                   median_beta_gap=("exact_beta_gap", "median")).reset_index()),
         ])
         if switch and switches is not None:
-            switches[switch] = dict(programs=programs, target=target, rival=rival, penalty=cfg["penalty"],
+            pair = switches.setdefault(cfg.get("switch_pair", "narrow"), {})
+            price_case = dict(programs=programs, target=target, rival=rival, penalty=cfg["penalty"],
                 price=cfg["generators"][0][1], setup=setup, samples=pd.DataFrame(),
                 mapping=dict(db.execute("SELECT name,embedding FROM topology")))
+            pair[switch] = price_case
     placement_section(db, setup, lines, export, summary)
     export("overview", pd.DataFrame(summary))
     if not setup:
@@ -845,11 +996,11 @@ def report(db, folder, echo=False, switches=None):
         return finish()
     if "good1_pct" not in reads:
         reads["good1_pct"] = np.nan  # Older archives only recorded Good10.
+    if not reads.seed.isin(setup["seeds"]).all() or not reads.reads.eq(setup["reads"]).all():
+        raise ValueError("Saved seeds or read counts differ from the sampling plan")
     export("sampling", reads)
     if controls_by_width:
-        temperatures = temperature_section(db, reads, programs, setup, lines, export)
-        if switch and switches is not None:
-            switches[switch]["samples"] = temperatures
+        temperature_section(db, reads, programs, setup, lines, export, price_case)
     # Compare only completed seed blocks. Never treat seeds or aliases as new candidates.
     conditions = ["bits", "sigma", "stage"]
     metrics = ["ground_pct", "top_pct", "top5_pct", "mean_excess", "feasible_pct", "good1_pct",
@@ -858,7 +1009,7 @@ def report(db, folder, echo=False, switches=None):
     means = block[metrics].mean()
     if "cost_regret_pct" in reads:
         means = means.join(pooled_costs(reads, ["id", "random_pool", *conditions]))
-        metrics.append("cost_regret_pct")
+        metrics.extend(["cost_regret_pct", "opt_given_feasible_pct"])
     means["seeds"] = block.seed.nunique()
     means["ground_sd"] = block.ground_pct.std()
     means = means[means.seeds == len(setup["seeds"])].reset_index()
@@ -880,7 +1031,6 @@ def report(db, folder, echo=False, switches=None):
                                             "top_pct": True, "mean_excess": False})
     export("sample_selection", results)
 
-
     # Paired differences vs Ocean within the same embedding and condition.
     baselines = recipes[recipes.fields == "ocean"][["id", "topology"]]
     ocean = paired.merge(baselines, on=["id", "topology"])[by + metrics]
@@ -897,7 +1047,6 @@ def report(db, folder, echo=False, switches=None):
             item.update(ocean_good1=match.good1_pct.iloc[0], ocean_good10=match.good10_pct.iloc[0],
                         ocean_intact=match.intact_reads_pct.iloc[0],
                         ocean_feasible=match.feasible_pct.iloc[0])
-    export("overview", pd.DataFrame(summary))
     # Matched UTC sweeps. Keep the nominal allocation labels here, including
     # aliases. Use the deduplicated selection tables for population statistics.
     sweep = recipes[recipes.placement == "base"].merge(means, on="id")
@@ -915,6 +1064,8 @@ def report(db, folder, echo=False, switches=None):
     sampling_section(lines, paired, reads, controls, results, sweep, moves, delta, setup)
     if get(db, "config").get("panel_bits"):
         fixed_strength_section(cohort, recipes, lines, export)
+        replication_section(cohort, reads, recipes, setup, lines, export, summary)
+    export("overview", pd.DataFrame(summary))
     lines.extend(["## 7. Limits on interpretation",
                   "A cut ratio below one certifies ideal ground-state chain integrity under the conservative "
                   "bound. It does not guarantee intact finite-temperature reads. DAC width is an experimental "
@@ -930,17 +1081,33 @@ def compare_cases(frames, folder, switches=None):
              "Each row averages distinct candidates within one layout before averaging across layouts. "
              "The retained percentage counts representations keeping at least one original optimum. "
              "The no-erasure counts sum candidates retaining all logical terms and the subset losing "
-             "the original optimum anyway. Width 0 is continuous. Each new case uses its own calibrated penalty, "
-             "so the price comparison also includes any change in the calibrated penalty.",
+             "the original optimum anyway. Width 0 is continuous. Each price pair shares one calibrated "
+             "penalty. The penalty can differ between pairs and across other dispatch cases.",
              table(combined.groupby(["case", "penalty", "bits"]).agg(
                  layouts=("topology", "size"), keep_pct=("retained_pct", "mean"),
                  no_erasure=("no_erasure", "sum"), lost_despite_survival=("lost_without_erasure", "sum"),
                  mean_median_rank=("median_rank", "mean"), reversals_pct=("reversals_pct", "mean"),
-                 ocean_reversals_pct=("ocean_reversals_pct", "mean")).reset_index()),
-             "## Does moving the largest interaction help?",
-             "These comparisons use the Ocean allocation and the same physical chains. "
-             "Changing a spin assignment can also change other interactions. Scale gain is relative "
-             "to the parent assignment. Negative reversal changes favor reassignment."]
+                 ocean_reversals_pct=("ocean_reversals_pct", "mean")).reset_index())]
+    if "second_gain_pp" in combined:
+        physical = combined.dropna(subset=["second_gain_pp"]).copy()
+        physical["minor"] = physical.topology.str.replace(r"_m\d+$", "", regex=True)
+        by = ["case", "bits"]
+        gains = physical.groupby([*by, "minor"])[["first_gain_pp", "second_gain_pp"]].mean().reset_index()
+        lines.extend([
+            "## Do physical optimum hits improve on fresh seeds?",
+            "At 1× UTC, pick the highest optimum hit rate within each layout on the first half of "
+            "the seeds, averaging ties. Compare the same winners to the pool on the remaining seeds. "
+            "The two gains are percentage points above the pool in each half. Each physical minor "
+            "gets equal weight after averaging its spin assignments. The case reports include "
+            "the ranking correlations, feasibility and precision comparisons.",
+            table(gains.groupby(by).agg(first_pp=("first_gain_pp", "mean"),
+                second_pp=("second_gain_pp", "mean"), positive_minors=("second_gain_pp", lambda s: (s > 1e-10).sum()),
+                minors=("minor", "size")).reset_index()),
+        ])
+    lines.extend(["## Does moving the largest interaction help?",
+                  "These comparisons use the Ocean allocation and the same physical chains. "
+                  "Changing a spin assignment can also change other interactions. Scale gain is relative "
+                  "to the parent assignment. Negative reversal changes favor reassignment."])
     if "ocean_good10" in combined:
         lines.extend(["### Physical sampling of the Ocean controls",
                       "Rates use only completed seed blocks with control errors disabled.",
@@ -986,15 +1153,1062 @@ def compare_cases(frames, folder, switches=None):
                           optimum=("heldout_ground_pct", "mean"), good1=("heldout_good1_pct", "mean"),
                           good10=("heldout_good10_pct", "mean"), excess=("heldout_mean_excess", "mean")
                       ).reset_index())])
-    switch_section(switches, lines, folder)
+    for pair, cases in (switches or {}).items():
+        switch_section(pair, cases, lines, folder)
     (folder / "overview.md").write_text("\n\n".join(lines) + "\n", encoding="utf-8")
 
 
-if __name__ == "__main__":
-    profile = "quick"
-    output_dir = None
-    analysis_folder = "analysis"
-    echo = False             # True also prints the full Markdown report
+# Research Question A. Evaluate scores separately from the ground truth used to grade them.
+
+PREDICTORS = {
+    "dynamic_range": True, "physical_peak": True, "scale": False, "erased": True, "error": True,
+    "flip_rms": True, "flip_worst": True, "exchange_rms": True, "exchange_worst": True,
+    "exchange_mean": True, "strict_beta_min": False, "lost_strict": True,
+    "max_absolute": True, "max_rms": True, "mean_rms": True, "max_imbalance": True,
+}
+
+
+def study_ranks(frame, outcomes):
+    """Each distinct candidate enters once per layout and width. Avoid ranking numerical noise."""
+    rows = []
+    for (layout, bits), block in frame.groupby(["topology", "bits"]):
+        for score, minimize in PREDICTORS.items():
+            for name, higher in outcomes.items():
+                values = block[[score, name]].dropna().to_numpy(dtype=float)
+                if len(values) < 2:
+                    continue
+                x, y = values.T
+                best = x.min() if minimize else x.max()
+                x = np.where(score_tie(x, best), best, x)
+                if np.ptp(x) < 1e-10 or np.ptp(y) < 1e-10:
+                    continue
+                result = compare_objective(x, y, minimize=minimize, higher_quality=higher)
+                rows.append(dict(topology=layout, bits=bits, score=score, outcome=name, **result))
+    return pd.DataFrame(rows)
+
+
+def rank_summary(ranks):
+    if ranks.empty:
+        return pd.DataFrame()
+    return ranks.groupby(["bits", "outcome", "score"]).agg(
+        layouts=("topology", "size"), rho=("spearman", "median"),
+        ties=("winners", "mean"), regret=("regret", "mean")).reset_index()
+
+
+def study_programs(db):
+    """Recover scores, outcome labels and the individual chain loads for each Hamiltonian."""
+    programmes, chain_rows = [], []
+    for key, layout, stats, bits, raw in db.execute("""
+            SELECT c.id,c.topology,c.stats,p.bits,p.stats FROM candidate c JOIN program p ON p.id=c.id
+            ORDER BY c.topology,p.bits,c.id"""):
+        ideal, row = json.loads(stats), json.loads(raw)
+        scores = row["scores"]
+        for v, load in scores["per_chain"].items():
+            chain_rows.append(dict(id=key, bits=bits, variable=int(v), topology=layout,
+                                   strength=ideal["strengths"][v][0], **load))
+        programmes.append(dict(id=key, topology=layout, bits=bits, physical_id=row["physical_id"],
+                               dynamic_range=ideal["range"]["range_physical_normalized"],
+                               physical_peak=ideal["range"]["peak_physical"],
+                               **flatten(scores), **flatten(row["exact"], "exact_"),
+                               **flatten(row["equilibrium"], "eq_")))
+    return pd.DataFrame(programmes), pd.DataFrame(chain_rows)
+
+
+def pooled_groups(frame, keys):
+    """Pool actual denominators, especially when few physical reads have intact chains."""
+    groups = frame.groupby(keys, sort=True)
+    totals = groups[["reads", "ground_reads", "top_reads"]].sum()
+    for rate in ("ground", "top"):
+        totals[rate + "_pct"] = 100 * totals[rate + "_reads"] / totals.reads.replace(0, np.nan)
+    for column in ("intact_pct", "tie_pct", "final_intact_pct", "changed_pct", "extra_accept_pct", "swap_accept_pct"):
+        if column in frame:
+            totals[column] = groups[column].mean()
+    for column in ("mean_excess", "good10_pct", "feasible_pct", "eq_ground_pct", "eq_top_pct"):
+        if column in frame:
+            weighted = frame.assign(weighted=frame[column] * frame.reads)
+            totals[column] = weighted.groupby(keys).weighted.sum() / totals.reads.replace(0, np.nan)
+    if "reoriented" in frame:
+        totals["reoriented_pct"] = 100 * groups.reoriented.sum() / groups.intact_endpoints.sum().replace(0, np.nan)
+    return totals.reset_index()
+
+
+def trial_frames(db):
+    rows, chains = [], []
+    for key, bits, mode, seed, raw in db.execute("SELECT id,bits,mode,seed,stats FROM trial"):
+        trial = json.loads(raw)
+        common = dict(id=key, bits=bits, mode=mode, seed=seed, intact_pct=trial["intact_pct"],
+                      tie_pct=trial["tie_pct"], sampler_seed=trial["sampler_seed"])
+        for group, scores in trial["groups"].items():
+            rows.append(dict(**common, group=group, **flatten(scores)))
+        if mode == "main":
+            for v, rate in trial["breaks"].items():
+                chains.append(dict(id=key, bits=bits, variable=int(v), seed=seed, break_pct=100 * rate))
+    return pd.DataFrame(rows), pd.DataFrame(chains)
+
+
+def study_effects(main, audit):
+    """Matched differences. Keep layout, width and seed fixed in every comparison."""
+    rows = []
+    def contrast(label, left, right, keys):
+        paired = left.merge(right, on=keys, suffixes=("_a", "_b"), validate="one_to_one")
+        if len(paired) != len(left) or len(left) != len(right):
+            raise ValueError(f"Missing matched controls for {label}")
+        out = paired[keys].copy()
+        out["contrast"] = label
+        out["same_id"] = paired["id_a"] == paired["id_b"]
+        out["winners"] = paired["winners_a"]
+        for metric in ("ground_pct", "top_pct", "mean_excess", "intact_pct", "good10_pct", "feasible_pct",
+                       "scale", "dynamic_range", "error", "exchange_rms", "max_rms", "max_absolute",
+                       "exact_best_ground_rank", "exact_beta_margin", "eq_ground_pct"):
+            if metric + "_a" in paired:
+                out["delta_" + metric] = paired[metric + "_a"] - paired[metric + "_b"]
+        rows.append(out)
+
+    keys = ["topology", "bits", "seed"]
+    majority = main[main.group == "majority"]
+    for selector, block in majority.groupby("selector"):
+        contrast(f"{selector} local - UTC", block[block.policy == "local"], block[block.policy == "utc"], keys)
+        if selector != "ocean":
+            for policy in ("utc", "local"):
+                contrast(f"{selector} - ocean ({policy})", block[block.policy == policy],
+                         majority[(majority.selector == "ocean") & (majority.policy == policy)], keys)
+    for policy, block in main[main.selector == "ocean"].groupby("policy"):
+        contrast(f"fair ties - majority ({policy})", block[block.group == "fair_ties"],
+                 block[block.group == "majority"], keys)
+    for policy, block in audit.groupby("policy"):
+        base = block[block["mode"] == "baseline"].copy()
+        base["intact_pct"] = base.final_intact_pct.fillna(base.intact_pct)
+        contrast(f"mixed - single tail ({policy})", base[base.group == "mixed_tail"],
+                 base[base.group == "single_tail"], keys)
+        for mode in sorted(set(block["mode"]) - {"baseline"}):
+            contrast(f"{mode} - baseline ({policy})", block[(block["mode"] == mode) & (block.group == "majority")],
+                     base[base.group == "majority"], keys)
+    return pd.concat(rows, ignore_index=True)
+
+
+def effect_summary(effects):
+    rates = [c for c in effects if c.startswith("delta_")]
+    by_seed = effects.groupby(["contrast", "bits", "seed"])[rates].mean().reset_index()
+    summary = by_seed.groupby(["contrast", "bits"])[rates].mean()
+    by_seed["positive"] = by_seed.delta_ground_pct > 0
+    summary["wins"] = by_seed.groupby(["contrast", "bits"]).positive.sum()
+    summary["seeds"] = by_seed.groupby(["contrast", "bits"]).size()
+    summary["sd_pp"] = by_seed.groupby(["contrast", "bits"]).delta_ground_pct.std()
+    summary["layouts"] = effects.groupby(["contrast", "bits"]).topology.nunique()
+    tied = effects[effects.winners > 1].groupby(["contrast", "bits"]).topology.nunique()
+    summary["tied_layouts"] = tied.reindex(summary.index, fill_value=0)
+    return summary.reset_index()
+
+
+def study_report(db, folder, echo=False):
+    cfg = get(db, "config")
+    folder.mkdir(parents=True, exist_ok=True)
+
+    def export(name, frame):
+        frame.to_csv(folder / f"{name}.csv", index=False)
+        return frame
+
+    layouts = export("layouts", pd.DataFrame([dict(topology=n, **json.loads(raw))
+                      for n, raw in db.execute("SELECT name,stats FROM topology")]))
+    export("recipes", pd.DataFrame([dict(id=k, **json.loads(raw))
+           for raw, k in db.execute("SELECT recipe,id FROM recipe")]))
+    selection = pd.DataFrame(get(db, "panel"))
+    validation = selection.selector == "cohort"
+    cohort = export("cohort", selection.loc[validation, ["topology", "allocation", "policy", "id"]])
+    panel = export("selected", selection[~validation])
+    costs = export("score_costs", pd.DataFrame([dict(score=k, **v) for k, v in get(db, "score_costs").items()]))
+    programs, chains = study_programs(db)
+    programs["validation"] = programs.id.isin(cohort.id)
+    export("programs", programs)
+    export("chain_loads", chains)
+    export("exchange_probes", pd.DataFrame(get(db, "probes"), columns=["i", "j"]))
+    ranks = export("exact_ranks", study_ranks(programs, {"exact_best_ground_rank": False,
+                   "exact_mean_ground_regret": False, "exact_top_recall": True, "eq_ground_pct": True}))
+    correlations = export("exact_correlations", rank_summary(ranks))
+    programs["kept"] = programs.exact_best_ground_rank == 1
+    programs["strict"] = programs.exact_beta_margin > get(db, "beta") * programs.scale * 1e-7
+    programs["lost_without_erasure"] = ~programs.kept & (programs.erased == 0) & (programs.corrections == 0)
+    exact = export("exact_summary", programs.groupby("bits").agg(
+        candidates=("id", "size"), distinct_programs=("physical_id", "nunique"), retained=("kept", "sum"),
+        strict=("strict", "sum"), lost_without_erasure=("lost_without_erasure", "sum"),
+        median_rank=("exact_best_ground_rank", "median"), median_beta_margin=("exact_beta_margin", "median"),
+        median_exchange_rms=("exchange_rms", "median"), median_cut=("max_rms", "median")).reset_index())
+    data = get(db, "data")
+    ref = Spectrum(unpack(get(db, "logical"), data["labels"]), atol=1e-7)
+    winners = ref.states[ref.ground]
+    first = int(np.flatnonzero(ref.ground)[0])
+    optimum = f"The original ground set contains {len(winners)} state(s). First spin pattern {winners[0].tolist()}."
+    if "cost" in data:
+        optimum += f" The first optimal dispatch is {data['mw'][first]} MW at cost {data['cost'][first]:.5g}."
+    if "reward" in data:
+        optimum += f" Maximum independent-set weight is {data['reward'][first]:.5g}."
+    lines = [f"# Research Question A | {cfg['case']}",
+             f"{len(ref.labels)} spins in order {ref.labels}. {optimum}",
+             f"{len(layouts)} layouts, {programs.id.nunique()} distinct candidates, "
+             f"{panel.id.nunique()} selected, {cohort.id.nunique()} UTC validation candidates. "
+             f"Nominal temperature {get(db, 'temperature_mk'):g} mK, "
+             f"freeze fraction {cfg['freeze_s']}, beta {get(db, 'beta'):.5g}. DAC widths are synthetic.",
+             "## Does programming preserve the original optimum?",
+             "Retained allows ties. Strict requires a positive margin above numerical tolerance over all "
+             "original nonoptima. Lost without erasure also excludes group corrections. Width 0 is continuous.",
+             table(exact),
+             "## Which coefficient scores predict better programming?",
+             "Positive Spearman correlations favor the proposed score. Each layout contributes one correlation "
+             "per width when both quantities vary. The CSV includes top-set recall, regret, rank and equilibrium. "
+             "A signed gap against a known rival and the exact margin are evaluation outcomes only.",
+             "Exchange RMS is the largest RMS gap error among pairs with similar external couplings. "
+             "The RMS averages free spins uniformly and can include infeasible states. Strict probes have "
+             "the same strict preference in all original contexts. Lost strict counts possible ties or reversals.",
+             table(correlations[correlations.outcome == "exact_best_ground_rank"] if not correlations.empty else correlations),
+             "## What does scoring cost?",
+             "Median timings on four random candidates from one layout, including programming when required. "
+             "The 100k column is a linear projection. All move errors includes both flips and exchanges.",
+             table(costs),
+             "## How were the samples selected?",
+             f"Selectors use UTC at {cfg['screen_bits']} bits and keep the same allocation across widths and "
+             "chain policies. Ocean and the first random draw are controls. Scale maximizes the programming factor. "
+             "Dynamic range minimizes the normalized physical range including bonds. Exchange minimizes worst "
+             "exchange RMS. Stability and max_absolute minimize the largest programmed RMS and absolute cut loads, "
+             "respectively. Joint minimizes exchange error in the more stable half, including cutoff ties. "
+             "Local redistributes chain strength while preserving total absolute bond weight.",
+             "Eligible and winners count distinct UTC candidates. A seeded random order per layout resolves ties "
+             "within relative tolerance 1e-12 and absolute tolerance 1e-15. Each selector samples one winner. "
+             "Shared IDs reuse reads. selected.csv lists all tied allocations and their best score.",
+             table(panel[panel.policy == "utc"][["topology", "selector", "allocation", "eligible", "winners"]]),
+             f"Each layout also has {cfg['cohort_size']} independent random UTC draws excluded from selection. "
+             "The exact tables cover all candidates. Physical rankings separate the validation draws from the panel."]
+    if cfg["profile"] == "quick":
+        lines.insert(1, "**Smoke test only. Use the long profile for comparisons.**")
+    if cfg["case"] == "anchor12":
+        lines.insert(1, "This reuses the archived 450 MW minor_6_m2 layout. It is a diagnostic control.")
+    setup = get(db, "sampling")
+    completed = db.execute("SELECT count(*) FROM trial").fetchone()[0] if setup else 0
+    expected = get(db, "expected_trials")
+    result = dict(case=cfg["case"], layouts=len(layouts), spins=len(ref.labels), selected=panel.id.nunique(),
+                  validation=cohort.id.nunique(), completed=completed, expected=expected)
+    summary = cohort_summary = None
+    if not setup or not expected or completed != expected:
+        lines.append(f"Stage 2 incomplete ({completed} saved). Only exact comparisons are available.")
+    else:
+        trials, breaks = trial_frames(db)
+        export("trials", trials)
+        export("chain_breaks", breaks.merge(chains, on=["id", "bits", "variable"], validate="many_to_one"))
+        trials = trials.merge(programs, on=["id", "bits"], validate="many_to_one")
+        main = trials[trials["mode"] == "main"]
+        audit = trials[trials["mode"] != "main"]
+        # Average seeds before scoring. Each ID enters its cohort once, even with selector aliases.
+        outcomes = {k: k != "mean_excess" for k in ("ground_pct", "top_pct", "mean_excess", "intact_pct",
+                                                    "feasible_pct", "good10_pct") if k in main}
+        means = main[main.group == "majority"].groupby(["id", "bits"])[list(outcomes)].mean().reset_index()
+        sampled = means.merge(programs, on=["id", "bits"], validate="one_to_one")
+
+        def correlations_for(prefix, ids):
+            rows = export(prefix + "_means", sampled[sampled.id.isin(ids)])
+            ranks = export(prefix + "_ranks", study_ranks(rows, outcomes))
+            return export(prefix + "_correlations", rank_summary(ranks))
+
+        cohort_summary = correlations_for("cohort", cohort.id)
+        sample_summary = correlations_for("sample", panel.id)
+        main = main.merge(panel, on=["id", "topology"], validate="many_to_many")
+        audit = audit.merge(panel[panel.selector == "ocean"], on=["id", "topology"], validate="many_to_many")
+        assert len(main) == len(panel) * len(setup["widths"]) * len(setup["seeds"]) * 5
+        scores = export("sampling", pooled_groups(main, ["bits", "selector", "policy", "group"]))
+        effects = export("paired_effects", study_effects(main, audit))
+        summary = export("effects_summary", effect_summary(effects))
+        check = export("sampler_audit", pooled_groups(audit, ["policy", "mode", "group"]))
+        baseline = scores[(scores.selector == "ocean") & (scores.policy == "utc") & (scores.bits == 16)]
+        if not baseline.empty:
+            control = baseline.set_index("group")
+            direct, logical, intact = (control.loc[g] for g in ("majority", "logical", "unbroken"))
+            lines.insert(2, f"**16-bit Ocean control.** Logical sampling hit the original optimum on "
+                         f"{logical.ground_pct:.4g}% of reads. Physical sampling hit it on "
+                         f"{direct.ground_pct:.4g}%. Among {int(intact.reads):,} intact reads, "
+                         f"{int(intact.ground_reads):,} hit the optimum ({number(intact.ground_pct)}%). "
+                         f"Intact-chain equilibrium predicts {number(intact.eq_ground_pct)}%.")
+        controls = scores[(scores.selector == "ocean") & scores.group.isin(["logical", "majority", "unbroken", "fair_ties"])]
+        main_cols = ["bits", "selector", "policy", "reads", "ground_pct", "top_pct", "mean_excess", "intact_pct"]
+        main_cols += [c for c in ("feasible_pct", "good10_pct") if c in scores]
+        lines.extend([
+            "## What reaches the physical sampler?",
+            f"{setup['reads']} reads per seed, {len(setup['seeds'])} seeds, {setup['sweeps']} sweeps. "
+            "Ground and top are percentages of reads in the original optimum and best 1% of states with ties. "
+            "Good10 requires feasibility within 10% of the best cost or reward. It is omitted for unconstrained Ising.",
+            table(scores[scores.group == "majority"][main_cols]),
+            "## Do chains or tie decisions change the answer?",
+            "Logical samples come from the collapsed programmed model. Majority uses +1 for ties. "
+            "Fair ties reuses exactly those reads. Unbroken conditions on intact final chains. "
+            "The equilibrium column is the theoretical intact-chain rate. Intact and tie rates describe "
+            "the source physical run. Counts pool actual denominators. Empty groups have undefined rates.",
+            table(controls[["bits", "policy", "group", "reads", "ground_pct", "top_pct", "eq_ground_pct", "tie_pct"]]),
+            "## Can the physical sampler move between intact states?",
+            f"Only layout {get(db, 'diagnostic_layout')} at 16 bits, with {setup['audit_reads']} reads per seed. "
+            f"Longer uses {setup['sweep_multiplier']} times the sweeps. Random order samples sites with replacement. "
+            f"Parallel tempering uses {setup['replicas']} replicas and {setup['pt_sweeps']} sweeps. "
+            "Compute budgets differ. The two fixed-beta tails start from the same baseline reads and "
+            f"perform {setup['tail_sweeps']} further sweeps with equal proposal counts. Both allow individual flips. "
+            "Mixed substitutes a full chain for each extra single-site proposal. Changed measures decoded "
+            "answers that moved. Reoriented is the percentage of multi-qubit chains with intact endpoints "
+            "that switched sign. Higher movement alone does not establish better solutions or hardware fidelity.",
+            table(check[check.group.isin(["logical", "majority", "unbroken", "single_tail", "mixed_tail"])][
+                ["policy", "mode", "group", "reads", "ground_pct", "top_pct", "eq_ground_pct",
+                 "final_intact_pct", "changed_pct", "reoriented_pct", "extra_accept_pct"]]),
+            "## Do improvements repeat across seeds?",
+            "Rates are paired percentage-point changes. Negative excess changes favor the first method. "
+            "Wins count seeds with strictly higher optimum rates after averaging layout differences equally. "
+            "Differences from Ocean compare allocations under the same policy. Paired effects also record "
+            "changes in scale, RMS cut load, exchange error, exact rank, thermal margin and equilibrium. "
+            "Same ID means both sides used the same underlying candidate. Tied layouts count cases where "
+            "the first selector had multiple winners.",
+            table(summary[["contrast", "bits", "delta_ground_pct", "delta_top_pct", "delta_intact_pct",
+                           "delta_mean_excess", "wins", "seeds", "sd_pp", "tied_layouts"]]),
+            "## Which scores predict physical optimum hits on fresh random allocations?",
+            "Only the independent UTC cohort enters this table. Scores use each listed width. Positive Spearman "
+            "correlations favor the score. Each layout contributes once when both score and hit rate vary. "
+            "Regret averages over tied winners. See cohort_ranks.csv for individual layouts and other outcomes.",
+            table(cohort_summary[cohort_summary.outcome == "ground_pct"] if not cohort_summary.empty else cohort_summary),
+            "## How do correlations compare on the selected panel?",
+            "These descriptive correlations combine the two chain policies on distinct selected IDs. "
+            "Reused layouts and seeds are dependent.",
+            table(sample_summary[sample_summary.outcome == "ground_pct"] if not sample_summary.empty else sample_summary)])
+    report_text = "\n\n".join(lines) + "\n"
+    (folder / "report.md").write_text(report_text, encoding="utf-8")
+    if echo:
+        print(report_text)
+    return result, summary, cohort_summary
+
+
+def archive_scores(case, limit, n_layouts):
+    """Rescore a fixed random subset of old 1x UTC candidates without running a sampler."""
+    from solvers.simulated_quantum_annealing import EmbeddedProblem, Hardware
+    from solvers.simulated_quantum_annealing.s1_hardware import Programmer
+
+    folder = ARCHIVE / case
+    path = folder / "benchmark.sqlite"
+    if not path.is_file():
+        return pd.DataFrame()
+    records = []
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        setup = get(db, "sampling")
+        if not setup:
+            return pd.DataFrame()
+        cfg, beta = get(db, "config"), get(db, "beta")
+        selected = {k for k, reasons in get(db, "selection").items() if "random" in reasons}
+        eligible = {key for raw, key in db.execute("SELECT recipe,id FROM recipe")
+                    if key in selected and json.loads(raw)["multiplier"] == 1.}
+        hw = Hardware.ideal_zephyr(m=cfg["zephyr_m"])
+        logical = unpack(get(db, "logical"), get(db, "dispatch")["labels"])
+        probes = exchange_probes(logical)
+        programmers = {b: Programmer(hw, programming(hw, b)) for b in STUDY_WIDTHS if b and b in setup["widths"]}
+        layouts = db.execute("SELECT name,embedding FROM topology ORDER BY name").fetchall()
+        # Use different minors. Exclude relabelings of the very same chain set.
+        layouts = [(name, row) for name, row in layouts if "_m" not in name][:n_layouts]
+        for name, mapping in layouts:
+            embedding = {int(v): c for v, c in json.loads(mapping).items()}
+            ids = [k for k, in db.execute("SELECT id FROM candidate WHERE topology=? ORDER BY id", (name,))
+                   if k in eligible]
+            for key in np.random.default_rng(873).permutation(ids)[:limit].tolist():
+                packed, stats = db.execute("SELECT bqm,stats FROM candidate WHERE id=?", (key,)).fetchone()
+                problem = EmbeddedProblem.from_physical(logical, unpack(packed), embedding, hw)
+                ranges = json.loads(stats)["range"]
+                for bits, programmer in programmers.items():
+                    runs = [json.loads(raw)["physical"] for raw, in db.execute(
+                        "SELECT stats FROM sample WHERE id=? AND bits=? AND sigma=0 ORDER BY seed", (key, bits))]
+                    if len(runs) != len(setup["seeds"]):
+                        continue
+                    cycle = programmer.program(problem.ideal)
+                    saved, = db.execute("SELECT stats FROM program WHERE id=? AND bits=?", (key, bits)).fetchone()
+                    if programmed_id(cycle.corrected) != json.loads(saved)["physical_id"]:
+                        raise ValueError(f"Archived program changed for {case} {name} {key} at {bits} bits")
+                    scores = study_scores(problem, cycle, probes, beta)
+                    records.append(dict(case=case, topology=name, id=key, bits=bits,
+                                        dynamic_range=ranges["range_physical_normalized"],
+                                        physical_peak=ranges["peak_physical"], **flatten(scores),
+                                        **{m: np.mean([r[m] for r in runs]) for m in
+                                           ("ground_pct", "top_pct", "good10_pct", "mean_excess")}))
+    return pd.DataFrame(records)
+
+
+def analyze_study(profile, output_dir, analysis_folder, echo, archive_cases, archive_limit):
+    folders = study_cases(profile, output_dir)
+    root = folders[0].parent
+    totals, effects, cohorts = [], [], []
+    for folder in folders:
+        if not (folder / "benchmark.sqlite").is_file():
+            print(f"Waiting for stage 1  |  {folder.name}")
+            continue
+        with database(profile, folder) as db:
+            if not get(db, "complete"):
+                print(f"Stage 1 incomplete  |  {folder.name}")
+                continue
+            cfg = get(db, "config")
+            if cfg.get("study") != STUDY or cfg["profile"] != profile:
+                raise ValueError("Choose a matching Research A output folder")
+            print(f"Analyzing {folder.name}...", flush=True)
+            result, summary, cohort = study_report(db, folder / analysis_folder, echo)
+            totals.append(result)
+            if summary is not None:
+                effects.append(summary.assign(case=folder.name))
+            if cohort is not None and not cohort.empty:
+                cohorts.append(cohort.assign(case=folder.name))
+    lines = ["# Research Question A", f"Profile {profile}. Counts refer to saved pairs, including sampler checks.",
+             table(pd.DataFrame(totals))]
+    if profile == "quick":
+        lines.append("Smoke test only. The small seed count and short schedules cannot establish performance.")
+    if cohorts:
+        validation = pd.concat(cohorts, ignore_index=True)
+        validation.to_csv(root / "cohort_correlations.csv", index=False)
+        hits = validation[validation.outcome == "ground_pct"]
+        lines.extend(["## Do scores predict optimum hits on independent UTC draws?",
+                      "Entries are median within-layout Spearman correlations by case. Positive values favor "
+                      "the score. Missing entries indicate insufficient variation.",
+                      table(hits.pivot(index=["bits", "score"], columns="case", values="rho").reset_index())
+                      if not hits.empty else "No variable hit rates."])
+    if effects:
+        all_effects = pd.concat(effects, ignore_index=True)
+        all_effects.to_csv(root / "case_effects.csv", index=False)
+        lines.append("## Matched physical comparisons at 12 and 16 bits")
+        lines.append("Each row subtracts the second method from the first, in percentage points for rates. "
+                     "Wins count positive seed-level optimum differences. Tied layouts count multiple winners "
+                     "for the first selector. Sampler checks use 16 bits only. The 450 MW case reuses an earlier layout.")
+        for heading, labels in [
+                ("Changing chain strength", ["ocean local - UTC", "joint local - UTC"]),
+                ("Selecting a different allocation", [f"{s} - ocean (utc)" for s in SELECTOR_METRICS]),
+                ("Sampler and decoding controls", ["mixed - single tail (utc)", "pt - baseline (utc)",
+                         "longer - baseline (utc)", "random_order - baseline (utc)", "fair ties - majority (utc)"])]:
+            subset = all_effects[all_effects.bits.isin([12, 16]) & all_effects.contrast.isin(labels)]
+            lines.extend([f"### {heading}", table(subset[["case", "bits", "contrast", "delta_ground_pct",
+                         "delta_top_pct", "delta_intact_pct", "wins", "seeds", "tied_layouts"]])])
+    old, rows = [], []
+    for case in archive_cases:
+        print(f"Checking archived {case}...", flush=True)
+        frame = archive_scores(case, archive_limit, 1 if profile == "quick" else 4)
+        if frame.empty:
+            continue
+        old.append(frame)
+        ranks = study_ranks(frame, {"ground_pct": True, "good10_pct": True, "top_pct": True, "mean_excess": False})
+        if not ranks.empty:
+            rows.append(ranks.assign(case=case))
+    if old:
+        pd.concat(old, ignore_index=True).to_csv(root / "archive_scores.csv", index=False)
+    if rows:
+        archived = pd.concat(rows, ignore_index=True)
+        archived.to_csv(root / "archive_ranks.csv", index=False)
+        hit = archived[archived.outcome == "ground_pct"]
+        lines.extend(["## Do the scores also predict earlier physical optimum hits?",
+                      "Only randomly selected 1× UTC candidates with complete seeds enter. For each score "
+                      "the median within-minor Spearman correlation is shown. A positive sign favors the score. "
+                      "Blank cells mean insufficient variation. These are retrospective data.",
+                      table(hit.pivot_table(index="score", columns=["case", "bits"], values="spearman",
+                                            aggfunc="median").reset_index()) if not hit.empty else "No variable hit rates."])
+    elif archive_cases:
+        lines.append("No eligible archived comparisons were available.")
+    (root / "overview.md").write_text("\n\n".join(lines) + "\n", encoding="utf-8")
+    print("Overview", root / "overview.md")
+
+
+# A. Calibrate the two bounds. B. Compare selectors on identical saved pools.
+
+GAMMAS = (1., .975, .95, .90, .80)
+DELTAS = (0., .025, .05, .10, .20, np.inf)
+AB_WIDTHS = (8, 12, 16)
+
+
+def ab_data(db, profile):
+    """One row per distinct ideal Hamiltonian and width, plus matched raw reads."""
+    cfg, setup = get(db, "config"), get(db, "sampling")
+    if not get(db, "complete") or cfg["study"] != STUDY or cfg["profile"] != profile or not setup:
+        raise ValueError("A/B requires a matching completed Research A study")
+    if not set(AB_WIDTHS) <= set(setup["widths"]):
+        raise ValueError("A/B needs main trials at 8, 12 and 16 bits")
+
+    programs, _ = study_programs(db)
+    programs = programs[programs.bits.isin(AB_WIDTHS)].copy()
+    candidates, = db.execute("SELECT count(*) FROM candidate").fetchone()
+    if len(programs) != candidates * len(AB_WIDTHS) or programs.duplicated(["id", "bits"]).any():
+        raise ValueError("Missing or duplicate candidate programming records")
+    panel = pd.DataFrame(get(db, "panel"))
+    utc = panel[panel.policy == "utc"]
+    programs["ocean"] = programs.id.isin(utc[utc.selector == "ocean"].id)
+    programs["validation"] = programs.id.isin(utc[utc.selector == "cohort"].id)
+    utc_ids = {key for raw, key in db.execute("SELECT recipe,id FROM recipe")
+               if json.loads(raw)["policy"] == "utc"}
+    programs["utc"] = programs.id.isin(utc_ids)
+    if programs.loc[programs.validation, "id"].isin(panel[panel.selector != "cohort"].id).any():
+        raise ValueError("A validation ID also occurs in the selected panel")
+
+    trials, _ = trial_frames(db)
+    main = trials[(trials["mode"] == "main") & (trials.group == "majority") & trials.bits.isin(AB_WIDTHS)]
+    metrics = [m for m in ("ground_pct", "good10_pct", "feasible_pct", "intact_pct", "top_pct", "mean_excess")
+               if m in main]
+    seeds = setup["seeds"]
+    if (not main.reads.eq(setup["reads"]).all() or main.groupby("seed").sampler_seed.nunique().gt(1).any()
+            or main.duplicated(["id", "bits", "seed"]).any()):
+        raise ValueError("Read budgets, seed pairing or trial IDs differ")
+    measured = {key: group.set_index("seed").reindex(seeds)[metrics].to_numpy(float)
+                for key, group in main.groupby(["id", "bits"])}
+    expected = {(key, b) for key in panel.id.unique() for b in AB_WIDTHS}
+    if measured.keys() != expected or not all(np.isfinite(v).all() for v in measured.values()):
+        raise ValueError("Missing matched main trials or outcomes")
+    return programs, measured, metrics, seeds
+
+
+def ab_rules(pool, ocean, quality):
+    """Yield lower-is-better scores. Only the empirical B9 benchmark sees outcomes."""
+    values = [ObjectiveValues(r.error, r.max_imbalance, r.scale) for r in pool.itertuples()]
+    ref = values[ocean]
+
+    def loss(gamma, delta):
+        floor, ceiling = gamma * ref.scale, ref.max_imbalance + delta
+        return np.array([v.loss(min_scale=floor, max_imbalance=ceiling) for v in values])
+
+    # B1 averages the alternatives exactly, avoiding a random single draw.
+    index = np.arange(len(pool))
+    yield "B0 Ocean", 0., np.inf, np.where(index == ocean, 0., np.inf)
+    yield "B1 random", 0., np.inf, np.where(index != ocean, 0., np.inf)
+    yield "B2 range", 0., np.inf, pool.dynamic_range.to_numpy(float)
+    yield "B3 scale", 0., np.inf, -pool.scale.to_numpy(float)
+    yield "B4 error", 0., np.inf, loss(0., np.inf)
+    yield "B5 imbalance", 0., np.inf, pool.max_imbalance.to_numpy(float)
+    for gamma in GAMMAS:
+        yield "B6 error + scale", gamma, np.inf, loss(gamma, np.inf)
+    for delta in DELTAS:
+        yield "B7 error + imbalance", 0., delta, loss(0., delta)
+    for gamma in GAMMAS:
+        for delta in DELTAS:
+            yield "B8 constrained", gamma, delta, loss(gamma, delta)
+    if quality is not None:
+        yield "B9 best observed", 0., np.inf, -quality[:, 0]
+
+
+def shortlist(loss, k):
+    """Expected uniform weights for the best k eligible IDs, sharing cutoff ties."""
+    valid = np.isfinite(loss)
+    k = min(k, int(valid.sum()))
+    if k == 0:
+        return np.zeros(len(loss))
+    cutoff = np.partition(loss, k - 1)[k - 1]
+    tied = valid & score_tie(loss, cutoff)
+    better = (loss < cutoff) & ~tied
+    return (better + tied * ((k - better.sum()) / tied.sum())) / k
+
+
+def ab_layout(pool, reads, metrics, seeds, *, case, kind, rows, paired):
+    """Score first. An unsampled winner never gets replaced by a sampled runner-up."""
+    layout, bits = pool.topology.iloc[0], int(pool.bits.iloc[0])
+    ref, = np.flatnonzero(pool.ocean.to_numpy())
+    ids = pool.id.to_numpy()
+    draws = np.stack([reads.get((key, bits), np.full((len(seeds), len(metrics)), np.nan)) for key in ids])
+    observed = np.isfinite(draws[:, 0, 0])
+    quality = draws.mean(axis=1)
+    complete = kind in ("validation", "sampled")
+    if not observed[ref] or (complete and not observed.all()):
+        raise ValueError("Missing Ocean control or incomplete physical comparison")
+    # Keep Ocean in the available choices, outside correlations on independent draws.
+    rank_pool = pool.validation.to_numpy() if kind == "validation" else observed
+    error = pool.error.to_numpy(float)
+    retained = (pool.exact_best_ground_rank == 1).to_numpy(float)
+    direction = np.array([-1. if m == "mean_excess" else 1. for m in metrics])
+    for method, gamma, delta, loss in ab_rules(pool, ref, quality if complete else None):
+        key = dict(case=case, topology=layout, bits=bits, pool=kind, method=method, gamma=gamma, delta=delta)
+        valid = np.isfinite(loss)
+        weights = shortlist(loss, 1)
+        win = weights > 0
+        covered = bool(win.any() and observed[win].all())
+        row = dict(**key, candidates=len(pool), sampled=int(observed.sum()), eligible=int(valid.sum()),
+                   eligible_pct=100 * valid.mean(), alternative_pct=100 * int(valid.sum() > int(valid[ref])),
+                   winners=int(win.sum()), ocean_pct=100 * weights[ref], covered_pct=100 * int(covered),
+                   winner_ids=" ".join(ids[win]), missing_ids=" ".join(ids[win & ~observed]))
+        rows.append(row)
+        if not win.any():
+            continue
+        selected_error = weights @ error
+        row.update(error=selected_error, ocean_error=error[ref], error_reduction=error[ref] - selected_error,
+                   error_reduction_pct=100 * (1 - selected_error / error[ref]) if error[ref] > 1e-14 else None,
+                   retained_pct=100 * (weights @ retained), scale=weights @ pool.scale.to_numpy(),
+                   imbalance=weights[win] @ pool.max_imbalance.to_numpy()[win])
+        if not covered:
+            continue
+        chosen = np.tensordot(weights[win], draws[win], axes=1)
+        gains = (chosen - draws[ref]) * direction
+        for seed, changes in zip(seeds, gains):
+            paired.append(dict(**key, seed=seed, **dict(zip(metrics, changes))))
+        for j, name in enumerate(metrics):
+            row[name] = chosen[:, j].mean()
+            row["gain_" + name] = gains[:, j].mean()
+        if not complete:
+            continue
+        for label, k in (("top5", 5), ("top10pct", int(np.ceil(len(pool) / 10)))):
+            w = shortlist(loss, k)
+            row[label + "_n"] = min(k, int(valid.sum()))
+            for name, value in zip(metrics, w @ quality):
+                row[label + "_" + name] = value
+        for j, name in enumerate(metrics):
+            utility = direction[j] * quality[:, j]
+            row["regret_" + name] = utility.max() - weights @ utility
+            if not method.startswith(("B0", "B1", "B9")):
+                stats = compare_objective(loss[rank_pool], utility[rank_pool])
+                for prefix in ("", "eligible_"):
+                    rho = stats[prefix + "spearman"]
+                    row[prefix + "rho_" + name] = np.nan if rho is None else rho
+
+
+def ab_timings(db, programs):
+    """Time live deterministic scoring on four saved random models, outside the replay."""
+    from solvers.simulated_quantum_annealing import EmbeddedProblem, Hardware
+    from solvers.simulated_quantum_annealing.s1_hardware import Programmer
+    from .r1_model import PhysicalModel, reconstruct
+    from .r2_objectives import (EmbeddingObjective, hardware_scale, logical_vectors, normalized_error,
+                               placement_loads, range_metrics)
+
+    cfg, layout = get(db, "config"), get(db, "diagnostic_layout")
+    hw = Hardware.ideal_zephyr(m=cfg["zephyr_m"])
+    logical = unpack(get(db, "logical"), get(db, "data")["labels"])
+    raw, = db.execute("SELECT embedding FROM topology WHERE name=?", (layout,)).fetchone()
+    mapping = {int(v): qs for v, qs in json.loads(raw).items()}
+    model = PhysicalModel(logical, hw, mapping)
+    block = programs[programs.topology == layout]
+    pool = {}
+    for key in block[block.validation].id.unique()[:4]:
+        packed, = db.execute("SELECT bqm FROM candidate WHERE id=?", (key,)).fetchone()
+        pool[key] = EmbeddedProblem.from_physical(logical, unpack(packed), mapping, hw)
+
+    def error_only(problem):
+        cycle = programmer.program(problem.ideal)
+        actual = reconstruct(problem, cycle, original_units=True)
+        return normalized_error(*logical_vectors(problem.logical, actual))
+
+    def imbalance_only(problem):
+        return placement_loads(problem, programmer.program(problem.ideal).corrected)["max_imbalance"]
+
+    for bits in AB_WIDTHS:
+        config = programming(hw, bits)
+        programmer = Programmer(hw, config)
+        objective = EmbeddingObjective(model, config)
+        saved = block[block.bits == bits].set_index("id")
+        for key, problem in pool.items():
+            row = saved.loc[key]
+            np.testing.assert_allclose(objective.measure(problem), [row.error, row.max_imbalance, row.scale],
+                                       rtol=1e-10, atol=1e-14)
+        paths = {"B2 range_metrics": lambda p: range_metrics(p, hw)["range_physical_normalized"],
+                 "B3 scale": lambda p: hardware_scale(p, hw), "B4/B6 error": error_only,
+                 "B5 imbalance": imbalance_only, "B7/B8 objective": objective}
+        for name, score in paths.items():
+            yield dict(case=cfg["case"], topology=layout, bits=bits, path=name, candidates=len(pool),
+                       **benchmark(score, pool.values(), repeats=3))
+
+
+def ab_summary(results, paired, folder):
+    """Average layouts within cases, then give each case and width equal weight."""
+    keys = ["pool", "method", "gamma", "delta"]
+    groups = ["case", "bits", *keys]
+    outcomes = [k for k in paired if k not in (*groups, "topology", "seed")]
+    physical = outcomes + ["gain_" + k for k in outcomes]
+    numeric = [k for k in results.select_dtypes(include="number") if k not in groups]
+    by_layout = results.groupby(groups)
+    summary = by_layout[numeric].mean()
+    summary["layouts"] = by_layout.size()
+    summary["rho_layouts"] = by_layout.rho_ground_pct.count()
+    summary["covered_layouts"] = by_layout.ground_pct.count()
+    seeds = paired.groupby([*groups, "seed"]).ground_pct.mean().reset_index()
+    seeds["win"] = seeds.ground_pct > 1e-12
+    repeats = seeds.groupby(groups)
+    summary["winning_seeds"] = repeats.win.sum()
+    summary["seeds"] = repeats.size()
+    summary["seed_sd_pp"] = repeats.ground_pct.std()
+    # Missing winners depend on the selector. Never compare averages over different layouts.
+    incomplete = summary.covered_layouts < summary.layouts
+    summary.loc[incomplete, physical + ["winning_seeds", "seeds", "seed_sd_pp"]] = np.nan
+    summary = summary.reset_index()
+    summary.to_csv(folder / "by_case_width.csv", index=False)
+
+    # Keep the archived control and raw energy comparisons in the per-case breakdown.
+    primary = summary[summary.case != "anchor12"]
+    if primary.empty:
+        primary = summary
+    columns = [k for k in numeric if "mean_excess" not in k and k != "scale"]
+    grouped = primary.groupby(keys)
+    overall = grouped[columns].mean()
+    overall["rho_groups"] = grouped.rho_layouts.sum()
+    overall["groups"] = grouped.layouts.sum()
+    overall.loc[overall.covered_pct < 100, [k for k in physical if k in columns]] = np.nan
+    if "gain_good10_pct" not in overall:
+        overall["gain_good10_pct"] = np.nan
+    overall = overall.reset_index()
+    overall.to_csv(folder / "ablation.csv", index=False)
+    grid = overall[overall.method == "B8 constrained"].set_index(["gamma", "delta"])
+    full = grid[grid.pool == "utc"][["eligible_pct", "alternative_pct", "ocean_pct",
+                                     "error_reduction_pct", "retained_pct", "covered_pct"]]
+    measured = grid[grid.pool == "validation"][["eligible_pct", "ocean_pct", "gain_ground_pct",
+                    "gain_good10_pct", "gain_intact_pct", "regret_ground_pct"]]
+    calibration = full.add_prefix("utc_").join(measured.add_prefix("validation_")).reset_index()
+    calibration.to_csv(folder / "calibration.csv", index=False)
+    return calibration, overall, summary
+
+
+def ab_report(folder, profile, results, calibration, overall, summary, timings, echo):
+    counts = results[results.method == "B0 Ocean"].groupby(["case", "pool", "bits"]).agg(
+        layouts=("topology", "size"), candidates=("candidates", "sum"), sampled=("sampled", "sum")).reset_index()
+    counts.to_csv(folder / "coverage.csv", index=False)
+    search = overall[overall.pool.isin(["utc", "full"])]
+    coverage = search.groupby(["pool", "method"]).covered_pct.agg(
+        settings="size", fully_measured=lambda x: (x == 100).sum(), min_pct="min", max_pct="max")
+    lines = ["# Objective calibration and ablation", f"Research A, {profile} profile. Retrospective analysis "
+             "at 8, 12 and 16 bits. Selection and evaluation use the same width within each layout. "
+             "All physical outcomes use raw majority decoding before descent.",
+             "## Which questions can the saved runs answer?",
+             "The utc pool contains the original UTC search candidates. The full pool adds local strengths. "
+             "Both exclude validation draws. All candidates have programming and exact measurements. "
+             "A physical result for a full-pool choice requires reads for every tied winner. Missing IDs are "
+             "in missing_winners.csv. A missing winner leaves the aggregate physical rates and gains blank. "
+             "Results for individual covered layouts remain in by_layout.csv.",
+             "The validation pool compares Ocean with the independent random UTC draws. The sampled pool "
+             "contains all measured IDs, including targeted winners and local strengths. It is descriptive. "
+             "Each pool counts distinct candidate IDs once. Counts below are for 12 bits. "
+             "coverage.csv gives counts for all widths.",
+             table(counts[counts.bits == 12].drop(columns="bits")),
+             "Fully measured counts settings where every winner has reads on every layout and width. "
+             "The last two columns give the lowest and highest coverage across settings. "
+             "B1 needs every alternative because its prediction is the uniform average.",
+             table(coverage.reset_index()),
+             "## A. How much search freedom do the bounds leave?",
+             "The scale floor is gamma times Ocean scale. The imbalance limit is Ocean imbalance plus delta. "
+             "An infinite delta removes the ceiling. Ocean always uses UTC on the same layout. "
+             "Eligibility is the percentage of candidates passing both limits. Alternative is the percentage "
+             "of layouts with another eligible ID. Ocean is its selection probability under uniform ties. "
+             "Covered is the percentage of layouts with reads for every winner. Retained allows exact ground ties.",
+             "The left columns describe the UTC search pool. Physical gains on the right come from reranking "
+             "the smaller validation pool. Positive gains favor the selector. No configuration was chosen using "
+             "these outcomes. calibration.csv also includes Good10 and regret.",
+             table(calibration.drop(columns=["validation_gain_good10_pct", "validation_regret_ground_pct"])),
+             "## B. Which components help?",
+             "B0 fixes Ocean. B1 averages a uniform draw from the alternatives. B2–B5 optimize a single score. "
+             "B6 and B7 minimize error with one bound. B8 uses both. The tables show strict B8 and all "
+             "single-bound variants. ablation.csv includes the entire B8 grid. B9 uses observed optimum hits "
+             "on these same seeds and is an optimistic benchmark.",
+             "Within each layout we average matched seeds for every candidate. Rates and gains are percentages "
+             "and percentage points. Regret is the gap to the best observed candidate in the same pool. "
+             "Top-5 and top-10% report mean shortlist quality, capped at the eligible count, sharing cutoff ties. "
+             "Validation correlations exclude Ocean. Rejections tie for worst rank. Eligible correlations drop "
+             "rejections. Undefined correlations are omitted. Results average layouts within case and width, "
+             "then case-width means equally. Good10 uses only cases with a feasibility criterion. "
+             "Shared seeds and layouts make these comparisons dependent."]
+    if "anchor12" in set(summary.case) and summary.case.nunique() > 1:
+        lines.insert(2, "The archived anchor12 control appears in the breakdowns only. "
+                     "The pooled comparisons use the other cases.")
+    if profile == "quick":
+        lines.insert(1, "**Smoke test only.**")
+    for name in ("validation", "sampled"):
+        rows = overall[(overall.pool == name) & ((overall.method != "B8 constrained") |
+                       ((overall.gamma == 1.) & (overall.delta == 0.)))]
+        lines.extend([f"### {name.capitalize()} pool",
+                      table(rows[["method", "gamma", "delta", "ground_pct", "gain_ground_pct", "regret_ground_pct",
+                                  "top5_ground_pct", "top10pct_ground_pct", "gain_good10_pct", "gain_intact_pct"]]),
+                      table(rows[["method", "gamma", "delta", "eligible_pct", "ocean_pct", "rho_ground_pct",
+                                  "eligible_rho_ground_pct", "rho_groups", "groups"]])])
+    strict = summary[(summary.pool == "validation") & (summary.method == "B8 constrained") &
+                     (summary.gamma == 1.) & (summary.delta == 0.)]
+    lines.extend(["### Strict B8 against Ocean in the validation pool by case and width",
+                  "A winning seed has a positive average gain in optimum hits across layouts. "
+                  "The standard deviation is across these matched seed gains in percentage points.",
+                  table(strict[["case", "bits", "layouts", "alternative_pct", "ocean_pct", "gain_ground_pct",
+                                "gain_intact_pct", "winning_seeds", "seeds", "seed_sd_pp"]]),
+                  "## What does scoring cost?",
+                  "Timing requires a live scoring pass. The stored trials alone do not give the cost of B8."])
+    if not timings.empty:
+        lines.extend(["Median microseconds per candidate across cases. Each case times three passes on "
+                      "four saved validation candidates after warm-up. B2 includes the full range diagnostics. "
+                      "B4/B6 share the error calculation. B7/B8 share the complete objective. "
+                      "Model construction and sampling are excluded.",
+                      table(timings.pivot_table(index="path", columns="bits", values="microseconds_per_candidate",
+                                                aggfunc="median").reset_index())])
+    lines.append("See by_case_width.csv for seed wins and dispersion, by_layout.csv for winner IDs and "
+                 "per-metric diagnostics, and paired_seeds.csv for gains over Ocean by seed. "
+                 "Mean excess is reported in case-specific energy units. Its gain is positive for lower energy.")
+    report = "\n\n".join(lines) + "\n"
+    (folder / "report.md").write_text(report, encoding="utf-8")
+    if echo:
+        print(report)
+
+
+def analyze_objectives(profile, output_dir, echo, time_scores):
+    folders = study_cases(profile, output_dir)
+    folder = folders[0].parent / "objective_ab"
+    rows, paired, costs = [], [], []
+    for case in folders:
+        print(f"Replaying A/B  |  {case.name}", flush=True)
+        uri = (case / "benchmark.sqlite").resolve().as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True)) as db:
+            programs, reads, metrics, seeds = ab_data(db, profile)
+            if time_scores:
+                costs.extend(ab_timings(db, programs))
+        for (_, bits), block in programs.groupby(["topology", "bits"]):
+            pools = {"utc": block.utc & ~block.validation, "full": ~block.validation,
+                     "validation": block.validation | block.ocean,
+                     "sampled": block.id.map(lambda key: (key, bits) in reads)}
+            for kind, mask in pools.items():
+                ab_layout(block[mask], reads, metrics, seeds, case=case.name, kind=kind, rows=rows, paired=paired)
+
+    folder.mkdir(parents=True, exist_ok=True)
+    results, pairs, timings = map(pd.DataFrame, (rows, paired, costs))
+    results.to_csv(folder / "by_layout.csv", index=False)
+    pairs.to_csv(folder / "paired_seeds.csv", index=False)
+    timings.to_csv(folder / "score_costs.csv", index=False)
+    missing = results[results.missing_ids != ""]
+    missing[["case", "topology", "bits", "pool", "method", "gamma", "delta", "missing_ids"]].to_csv(
+        folder / "missing_winners.csv", index=False)
+    calibration, overall, summary = ab_summary(results, pairs, folder)
+    ab_report(folder, profile, results, calibration, overall, summary, timings, echo)
+    print("A/B report", folder / "report.md")
+
+
+# C. Paired comparisons on fresh instances, with separate held-out rankings.
+
+def cd_validation(programs, means, reference):
+    """Integrate over all ties on the independent pool. Rank the random draws alone."""
+    for bits, rows in programs.items():
+        controls = {r["topology"]: r for r in rows if r["role"] == "ocean"}
+        for name in [*controls, None]:
+            ocean = controls[name or reference]
+            pool = [ocean] + [r for r in rows if r["role"] == "cohort" and (not name or r["topology"] == name)]
+            quality = means.loc[[(r["id"], bits) for r in pool], "ground_pct"].to_numpy(float)
+            for method, scores in cd_rules(pool, ocean):
+                chosen = shortlist(scores, 1) @ quality
+                stats = compare_objective(scores[1:], quality[1:])
+                yield dict(scope="within" if name else "across", topology=name or "all", bits=bits,
+                           selector=method, candidates=len(pool), eligible=np.isfinite(scores).sum(),
+                           ground_pct=chosen, gain_pp=chosen - quality[0], regret_pp=quality.max() - chosen,
+                           top5_pct=shortlist(scores, 5) @ quality,
+                           top10pct_ground=shortlist(scores, int(np.ceil(len(pool) / 10))) @ quality,
+                           rho=stats["spearman"], eligible_rho=stats["eligible_spearman"])
+
+
+def cd_results(db, cfg, setup):
+    programs = {b: cd_programs(db, b) for b in CD_WIDTHS}
+    reference = get(db, "diagnostic_layout")
+    panel = get(db, "panel")
+    replay = [r for bits, rows in programs.items()
+              for r in cd_panel(rows.copy(), reference, [cfg["seed"], bits, 91])]
+    if panel != replay:
+        raise ValueError("Frozen choices differ from the saved scores or selector settings")
+    trials, _ = trial_frames(db)
+    trials = trials[(trials["mode"] == "main") & (trials.group == "majority")]
+    expected = {(r["id"], r["bits"], s) for r in panel for s in setup["seeds"]}
+    actual = set(trials[["id", "bits", "seed"]].itertuples(index=False, name=None))
+    if (actual != expected or len(trials) != len(expected) or not trials.reads.eq(setup["reads"]).all()
+            or trials.groupby("seed").sampler_seed.nunique().ne(1).any()):
+        raise ValueError("Missing or unpaired C measurements")
+    metrics = [k for k in ("ground_pct", "good10_pct", "feasible_pct", "intact_pct", "top_pct", "mean_excess")
+               if k in trials]
+    if not np.isfinite(trials[metrics].to_numpy(float)).all():
+        raise ValueError("Incomplete C outcomes")
+    means = trials.groupby(["id", "bits"])[metrics].mean()
+    validation = pd.DataFrame(cd_validation(programs, means, reference))
+    choices = pd.DataFrame([r for r in panel if r["scope"] != "validation"])
+    scores = pd.DataFrame([r for rows in programs.values() for r in rows])
+    observed = scores.merge(means[["ground_pct"]].reset_index(), on=["id", "bits"], validate="one_to_one")
+    observed["best_local"] = observed.groupby(["bits", "topology"]).ground_pct.transform("max")
+    observed["best_global"] = observed.groupby("bits").ground_pct.transform("max")
+    choices = choices.merge(observed, on=["id", "bits", "topology"], validate="many_to_one")
+    choices["unit"] = np.where(choices.scope == "within", choices.topology, "all")
+    best = np.where(choices.scope == "within", choices.best_local, choices.best_global)
+    choices["regret_pp"] = best - choices.pop("ground_pct")
+    layouts = {name: json.loads(stats) for name, stats in db.execute("SELECT name,stats FROM topology")}
+    choices["max_length"] = choices.topology.map(lambda name: layouts[name]["max_length"])
+    choices["eligible_pct"] = 100 * choices.eligible / choices.candidates
+    choices["ocean_pct"] = 100 * (choices.id == choices.reference)
+    pairs = choices.merge(trials[["id", "bits", "seed", *metrics]], on=["id", "bits"])
+    keys = ["scope", "unit", "bits", "seed"]
+    pairs = pairs.set_index(keys)
+    for control, prefix in (("Ocean", "gain_"), ("Random eligible", "vs_eligible_")):
+        base = pairs[pairs.selector == control].reindex(pairs.index)
+        for m in metrics:
+            direction = -1 if m == "mean_excess" else 1
+            pairs[prefix + m] = direction * (pairs[m] - base[m].to_numpy())
+        if control == "Ocean":
+            pairs["error_reduction_pct"] = 100 * (1 - pairs.error / base.error.where(base.error > 1e-14).to_numpy())
+    return pairs.reset_index(), validation
+
+
+def cd_report(folder, pairs, validation, profile, setup, echo):
+    keys = ["case", "scope", "bits", "selector"]
+    physical = ["ground_pct", "gain_ground_pct", "vs_eligible_ground_pct", "gain_good10_pct",
+                "gain_feasible_pct", "gain_intact_pct", "regret_pp"]
+    cols = [*physical, "gain_top_pct", "error_reduction_pct", "eligible_pct", "ocean_pct", "ties"]
+    pairs.to_csv(folder / "c_paired_seeds.csv", index=False)
+    validation.to_csv(folder / "c_validation.csv", index=False)
+    # Average layouts before counting winning seeds. Each problem has equal weight.
+    seeds = pairs.groupby([*keys, "seed"])[cols].mean().reset_index()
+    groups = seeds.groupby(keys)
+    widths = groups[cols].mean()
+    widths["seed_sd_pp"] = groups.gain_ground_pct.std()
+    widths["winning_seeds"] = groups.gain_ground_pct.agg(lambda a: (a > 1e-12).sum())
+    widths = widths.reset_index()
+    widths.to_csv(folder / "c_case_width.csv", index=False)
+    cases = widths.groupby(["case", "scope", "selector"])[cols].mean().reset_index()
+    cases.to_csv(folder / "c_instances.csv", index=False)
+    grouped = cases.groupby(["scope", "selector"])
+    overall = grouped[cols].mean()
+    overall["instance_sd_pp"] = grouped.gain_ground_pct.std()
+    overall["wins"] = grouped.gain_ground_pct.agg(lambda a: (a > 1e-12).sum())
+    overall["wins_vs_eligible"] = grouped.vs_eligible_ground_pct.agg(lambda a: (a > 1e-12).sum())
+    overall = overall.reset_index()
+    overall.to_csv(folder / "c_summary.csv", index=False)
+    held = validation.groupby(["scope", "selector"])[
+        ["ground_pct", "gain_pp", "regret_pp", "top5_pct", "top10pct_ground", "rho", "eligible_rho"]].mean()
+    held["rho_groups"] = validation.groupby(["scope", "selector"]).rho.count()
+    held = held.reset_index()
+    lines = ["# C. Generalization to fresh problems",
+             f"{profile} profile, {cases.case.nunique()} instances, 8/12/16 bits, {len(setup['seeds'])} matched seeds, "
+             f"{setup['reads']} reads and {setup['sweeps']} sweeps. Raw majority decoding, no ICE or descent.",
+             f"B8 minimizes normalized error with Ocean's scale floor and an imbalance allowance of {CD_DELTA}. "
+             "B7 omits the scale floor. Relaxed B8 allows 0.20. Random eligible samples uniformly from B8's "
+             "eligible set, including Ocean. Random excludes the Ocean allocations. One seeded order breaks ties.",
+             "Gains over Ocean and differences from random eligible are in percentage points. Wins count "
+             "instances after averaging seeds, layouts and widths. Good10 and feasibility cover dispatch and "
+             "independent set only. Intact measures reads with no broken chain. Positive gains favor the selector.",
+             "Search regret is the gap to the highest seed-averaged hit rate observed among sampled candidates "
+             "in the same scope and width, including held-out draws. It is an optimistic empirical comparison. "
+             "The full search pool has scores for every candidate and physical reads for selected IDs only.",
+             "Within each layout the reference is its own Ocean allocation. Across layouts all candidates "
+             "use Ocean on the first compact layout. The selected layout is recorded in c_paired_seeds.csv. "
+             "An extended suffix denotes a deliberate longer-chain stress case."]
+    if profile == "quick":
+        lines.insert(1, "**Smoke test only.**")
+    for scope in ("within", "across"):
+        lines.extend([f"## {scope.capitalize()} layouts",
+                      table(overall[overall.scope == scope][["selector", *physical, "wins", "wins_vs_eligible",
+                                                            "instance_sd_pp"]]),
+                      "### B8 by instance",
+                      table(cases[(cases.scope == scope) & (cases.selector == "B8")][
+                          ["case", *physical, "error_reduction_pct", "eligible_pct", "ocean_pct", "ties"]]),
+                      "### Independent draws plus reference Ocean",
+                      "These comparisons average ties. Regret uses the best observed hit rate in this smaller pool. "
+                      "Shortlists average up to the requested number of eligible candidates. Spearman correlations "
+                      "exclude Ocean. Undefined groups are omitted.",
+                      table(held[held.scope == scope].drop(columns="scope"))])
+    report = "\n\n".join(lines) + "\n"
+    (folder / "c_report.md").write_text(report, encoding="utf-8")
+    if echo:
+        print(report)
+    print("C report", folder / "c_report.md")
+
+
+# D. Deterministic timings need only the stage 1 models.
+
+def cd_timings(db, cfg):
+    from solvers.simulated_quantum_annealing import Hardware
+    from .r1_model import PhysicalModel
+    from .r2_objectives import EmbeddingObjective, logical_vectors, normalized_error, placement_loads
+
+    hw = Hardware.ideal_zephyr(m=cfg["zephyr_m"])
+    logical = unpack(get(db, "logical"), get(db, "data")["labels"])
+    layouts = {name: {int(v): qs for v, qs in json.loads(raw).items()}
+               for name, raw in db.execute("SELECT name,embedding FROM topology ORDER BY name")}
+    baseline = get(db, "diagnostic_layout")
+    quick = cfg["profile"] == "quick"
+    # Controlled growth from the same compact minor, separate from the sampled layouts.
+    for length in ((4,) if quick else (4, 6, 8, 10)):
+        if max(map(len, layouts[baseline].values())) < length:
+            layouts[f"stress_{length}"] = extend_chain(layouts[baseline], hw, length)
+    seeds = range(cfg["seed"] + 9000, cfg["seed"] + 9000 + (2 if quick else 8))
+
+    def build(seed):
+        return model.allocate(fields="random", couplers="random", seed=seed)
+
+    def error(item):
+        p, cycle = item
+        a, b = logical_vectors(p.logical, p.effective_logical(cycle.corrected))
+        return normalized_error(a, b * (1. / cycle.factor))
+
+    def imbalance(item):
+        return placement_loads(item[0], item[1].corrected)["max_imbalance"]
+
+    for name, mapping in layouts.items():
+        model = PhysicalModel(logical, hw, mapping)
+        lengths = list(map(len, mapping.values()))
+        pool = [build(s) for s in seeds]
+        for bits in CD_WIDTHS:
+            ref = EmbeddingObjective(model, programming(hw, bits))
+            score = EmbeddingObjective(model, programming(hw, bits), min_scale=ref.min_scale,
+                                       max_imbalance=ref.max_imbalance + CD_DELTA)
+            programmer = score.programmer
+            cycles = [(p, programmer.program(p.ideal)) for p in pool]
+            cached = [score.measure(p) for p in pool]
+            for item, values in zip(cycles, cached):
+                np.testing.assert_allclose([error(item), imbalance(item), item[1].factor], values)
+                if score(item[0]) != score.loss(values):
+                    raise ValueError("Live and cached objective disagree")
+            paths = {
+                "construction": (build, seeds),
+                "scaling": (lambda p: programmer.scaling_factor(p.ideal), pool),
+                "dac_only": (lambda item: programmer.quantise(item[1].scaled), cycles),
+                "programming": (lambda p: programmer.program(p.ideal), pool),
+                "error": (error, cycles), "imbalance": (imbalance, cycles),
+                "objective": (score, pool), "cached_loss": (score.loss, cached),
+                "build_and_score": (lambda s: score(build(s)), seeds),
+            }
+            for path, (fn, samples) in paths.items():
+                yield dict(case=cfg["case"], topology=name, bits=bits, spins=len(lengths), qubits=sum(lengths),
+                           max_length=max(lengths), cuts=sum(2**(n - 1) - 1 for n in lengths),
+                           path=path, candidates=len(pool), **benchmark(fn, samples, repeats=2 if quick else 3))
+
+
+def cd_timing_report(folder, rows):
+    costs = pd.DataFrame(rows)
+    costs.to_csv(folder / "d_timings.csv", index=False)
+    live = costs[~costs.topology.str.startswith("stress_")]
+    medians = live.pivot_table(index="path", columns="bits", values="microseconds_per_candidate", aggfunc="median")
+    growth = costs.pivot_table(index=["spins", "max_length"], columns="path", values="microseconds_per_candidate",
+                               aggfunc="median")
+    lines = ["# D. Scoring cost", "Median microseconds per candidate after warm-up. Each stage runs separately. "
+             "Programming includes scaling, DAC quantization and group correction. Error and imbalance reuse "
+             "a corrected program. Cached loss applies bounds to stored measurements. Construction uses a "
+             "prepared layout. No timing includes annealing, model setup or database I/O.",
+             "## Layouts used in C", table(medians.reset_index()),
+             "## Size and chain length including controlled extensions",
+             "The stress rows in d_timings.csv extend one chain on the same compact layout. The table pools "
+             "widths and layouts. Use case, topology, cut count and width in the CSV for matched comparisons.",
+             table(growth[["construction", "programming", "imbalance", "objective", "build_and_score"]].reset_index()),
+             "Projected seconds for 100,000 evaluations in the CSV assume serial execution at the measured rate."]
+    (folder / "d_report.md").write_text("\n\n".join(lines) + "\n", encoding="utf-8")
+    print("D report", folder / "d_report.md")
+
+
+def analyze_cd(profile, output_dir, echo, time_scores):
+    cases = study_cases(profile, output_dir or CD_ROOT)
+    folder = cases[0].parent
+    pairs, validation, costs, waiting = [], [], [], []
+    settings = None
+    for case in cases:
+        print("C/D  | ", case.name, flush=True)
+        uri = (case / "benchmark.sqlite").resolve().as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True)) as db:
+            cfg = get(db, "config")
+            if (not get(db, "complete") or cfg["study"] != CD_STUDY or cfg["profile"] != profile
+                    or cfg["case"] != case.name or cfg["delta"] != CD_DELTA or cfg["gamma"] != 1.):
+                raise ValueError(f"Finish the matching C/D stage 1 for {case.name}")
+            if time_scores:
+                costs.extend(cd_timings(db, cfg))
+            setup = get(db, "sampling")
+            if not setup or db.execute("SELECT count(*) FROM trial").fetchone()[0] != get(db, "expected_trials"):
+                waiting.append(case.name)
+                continue
+            if setup.get("study") != CD_STUDY or settings not in (None, setup):
+                raise ValueError("Inconsistent C sampling settings across cases")
+            settings = setup
+            p, v = cd_results(db, cfg, setup)
+            pairs.append(p.assign(case=case.name))
+            validation.append(v.assign(case=case.name))
+    if costs:
+        cd_timing_report(folder, costs)
+    if waiting:
+        print("C needs stage 2 for", ", ".join(waiting))
+    else:
+        cd_report(folder, pd.concat(pairs, ignore_index=True), pd.concat(validation, ignore_index=True),
+                  profile, settings, echo)
+
+
+def original_experiment(profile, output_dir, analysis_folder, echo):
     include_original = False  # Also analyze the original quick/main database, if present
 
     folders = []
@@ -1027,3 +2241,25 @@ if __name__ == "__main__":
     if frames:
         compare_cases(frames, folders[-1].parent, switches)
         print("Overview", folders[-1].parent / "overview.md")
+
+
+if __name__ == "__main__":
+    profile = "long"              # Match demonstrations 1 and 2
+    output_dir = None
+    original_suite = False
+    validation_cd = True          # False restores A/B or the earlier Research A reports
+    objective_ab = True           # False restores the previous Research A reports
+    time_scores = True            # Time deterministic scoring on saved models. No sampling.
+    analysis_folder = "analysis"
+    echo = False
+    archive_cases = ["d300_exact1.1", "d375_exact1.1", "d450_exact1.1"]  # [] skips retrospective scoring
+    archive_limit = 6 if profile == "quick" else 24  # Per minor, at 1x UTC
+
+    if original_suite:
+        original_experiment(profile, output_dir, analysis_folder, echo)
+    elif validation_cd:
+        analyze_cd(profile, output_dir, echo, time_scores)
+    elif objective_ab:
+        analyze_objectives(profile, output_dir, echo, time_scores)
+    else:
+        analyze_study(profile, output_dir, analysis_folder, echo, archive_cases, archive_limit)

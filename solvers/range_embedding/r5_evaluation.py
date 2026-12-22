@@ -5,6 +5,13 @@ each topology, then run theory() on the entire pool before sampling. Use
 sample_pair() with the same seed schedule for each candidate. Aggregate seeds
 before comparing objectives within a problem.
 
+    objective = EmbeddingObjective(model, qpu.programming)
+    report = assess_objective(objective, problems, ground_pct, reference_index=0)
+
+Here problems[0] is the Ocean control and ground_pct contains one rate per
+candidate or one row of matched seed rates per candidate. Keep the same
+objective and bounds across the layouts of one logical problem.
+
 Run the local checks with python -m solvers.range_embedding.r5_evaluation.
 """
 
@@ -20,7 +27,7 @@ import numpy as np
 from solvers.simulated_quantum_annealing.s1_hardware import IsingArrays
 from solvers.simulated_quantum_annealing.s2_embedding import EmbeddedProblem
 from solvers.range_embedding.r1_model import PhysicalModel, reconstruct
-from solvers.range_embedding.r2_objectives import evaluate
+from solvers.range_embedding.r2_objectives import EmbeddingObjective, ObjectiveValues, evaluate
 
 
 # ============================================================================
@@ -226,15 +233,22 @@ class Spectrum:
 # ============================================================================
 
 def theory(problem, qpu, spectrum=None, *, fraction=0.01, low_states=64,
-           include_cuts=False, seed=0):
+           include_cuts=False, seed=0, objective: EmbeddingObjective | None = None, include_objective=True):
     """Experiment A. Evaluate DAC and group correction without sampling or ICE.
 
-    Omitting the spectrum allows objective measurements on larger problems.
+    The objective components do not require a spectrum. Supply the fixed
+    search objective to apply its bounds to this same programming cycle.
     """
     if spectrum is not None:
         spectrum.check(problem.logical)
     cycle = qpu.program(problem, seed=seed)
-    result = evaluate(problem, qpu.hardware, cycle, include_cuts=include_cuts)
+    limit = objective.max_chain_length if objective is not None else 16
+    result = evaluate(problem, qpu.hardware, cycle, include_cuts=include_cuts, max_chain_length=limit,
+                      include_objective=include_objective or objective is not None)
+    if objective is not None:
+        values = ObjectiveValues(**result["objective"])
+        result["loss"] = objective.loss(values)
+        result["eligible"] = bool(np.isfinite(result["loss"]))
     if spectrum is not None:
         effective = reconstruct(problem, cycle, "corrected", original_units=True)
         result["exact"] = spectrum.compare(effective, fraction=fraction, low_states=low_states)
@@ -303,35 +317,43 @@ def _ranks(values):
     return (np.cumsum(counts) - (counts - 1) / 2)[index]
 
 
+def _spearman(preference, utility):
+    if len(preference) < 2 or preference.max() == preference.min() or not np.ptp(utility):
+        return None
+    return float(np.corrcoef(_ranks(preference), _ranks(utility))[0, 1])
+
+
 def compare_objective(scores, quality, *, minimize=True, higher_quality=True):
     """Compare one objective against seed-averaged quality on one problem.
 
     Supply one observation per candidate. Positive Spearman correlation
     indicates agreement. Tied winners receive their mean quality so that
-    candidate order cannot influence selection. Regret is in quality units.
+    candidate order cannot influence selection. Rejections (+inf for loss)
+    share the worst rank and never win. Regret uses the entire original pool.
     """
     x = np.asarray(scores, dtype=float)
     y = np.asarray(quality, dtype=float)
     if x.ndim != 1 or x.shape != y.shape or not len(x):
         raise ValueError("Supply matching, nonempty vectors")
-    if not (np.isfinite(x).all() and np.isfinite(y).all()):
-        raise ValueError("Handle undefined scores explicitly before comparing candidates")
-
     preference = -x if minimize else x
     utility = y if higher_quality else -y
-    winners = preference == preference.max()
-    correlation = None
-    if np.ptp(preference) and np.ptp(utility):
-        correlation = float(np.corrcoef(_ranks(preference), _ranks(utility))[0, 1])
+    if np.isnan(preference).any() or np.isposinf(preference).any() or not np.isfinite(y).all():
+        raise ValueError("Supply finite outcomes and finite scores or a worst-rank rejection")
+
+    eligible = np.isfinite(preference)
+    winners = eligible & np.isclose(preference, preference.max(), rtol=1e-12, atol=1e-15)
+    preference = np.where(winners, preference.max(), preference)
 
     return {
         "candidates": len(x),
-        "spearman": correlation,
+        "eligible": int(eligible.sum()),
+        "spearman": _spearman(preference, utility),
+        "eligible_spearman": _spearman(preference[eligible], utility[eligible]),
         "winners": int(winners.sum()),
-        "selected_quality": float(y[winners].mean()),
+        "selected_quality": float(y[winners].mean()) if winners.any() else None,
         "pool_mean": float(y.mean()),
         "best_quality": float(y[np.argmax(utility)]),
-        "regret": float(utility.max() - utility[winners].mean()),
+        "regret": float(utility.max() - utility[winners].mean()) if winners.any() else None,
     }
 
 
@@ -357,6 +379,34 @@ def benchmark(objective, problems, *, repeats=5):
 
     ns = float(np.median(times))
     return {"microseconds_per_candidate": ns / 1e3, "projected_seconds_100k": ns / 1e4}
+
+
+def assess_objective(objective, problems, quality, *, higher_quality=True, reference_index=None, repeats=3):
+    """Check predictive value and cost of any deterministic lower-is-better callable.
+
+    Use distinct candidates with equal read budgets. Pass a vector of outcomes
+    or a candidate-by-seed matrix. Positive gains favor the selected candidates.
+    For saved rows use ObjectiveValues(row.error, row.max_imbalance, row.scale)
+    and pass objective.loss with repeats=0. Scores never see measured quality.
+    """
+    pool = tuple(problems)
+    y = np.asarray(quality, dtype=float)
+    if y.ndim == 2 and y.shape[1]:
+        y = y.mean(axis=1)
+    if y.shape != (len(pool),) or not pool or repeats < 0:
+        raise ValueError("Supply one outcome per candidate and a nonnegative timing count")
+    scores = [objective(problem) for problem in pool]
+    result = compare_objective(scores, y, higher_quality=higher_quality)
+    selected = result["selected_quality"]
+    direction = 1 if higher_quality else -1
+    result["gain_over_pool"] = None if selected is None else direction * (selected - result["pool_mean"])
+    if reference_index is not None:
+        reference = float(y[reference_index])
+        result["reference_quality"] = reference
+        result["gain_over_reference"] = None if selected is None else direction * (selected - reference)
+    if repeats:
+        result.update(benchmark(objective, pool, repeats=repeats))
+    return result
 
 
 # ============================================================================
@@ -413,4 +463,34 @@ if __name__ == "__main__":
     assert compare_objective([1, 1], [4, 7])["spearman"] is None
     assert compare_objective([1, 2], [3, 1], minimize=False, higher_quality=False)["regret"] == 0.
     print("Objective selection", comparison)
+
+    # Compare a score against independently enumerated ground-state precision.
+    from solvers.simulated_quantum_annealing.s1_hardware import Hardware, ProgrammingConfig
+
+    hw = Hardware.ideal_zephyr(m=2)
+    a, b, c = next((a, b, c) for a, b in hw.graph.edges for c in hw.graph[a] if c in hw.graph[b])
+    logical = dimod.BinaryQuadraticModel.from_ising({"x": 2., "y": -.5}, {("x", "y"): 4.})
+    model = PhysicalModel(logical, hw, {"x": [a, b], "y": [c]})
+    config = ProgrammingConfig(dac_step_h=1., dac_step_j=.25)
+    pool = [model.ocean(chain_strength=4.), model.allocate(fields="concentrated", chain_strength=4.),
+            model.allocate(chain_strength=8.)]
+    objective = EmbeddingObjective(model, config, min_scale=.5, max_imbalance=.25)
+    spectrum = Spectrum(logical)
+    programmed = [reconstruct(p, model.program(p, config), original_units=True) for p in pool]
+    precision = [spectrum.compare(p)["ground_precision"] for p in programmed]
+    np.testing.assert_allclose(precision, [.5, 1., .5])
+    report = assess_objective(objective, pool, precision, reference_index=0)
+    assert report["eligible"] == 2 and report["winners"] == 1
+    assert np.isclose(report["eligible_spearman"], 1.)
+    assert report["gain_over_reference"] == .5 and report["regret"] == 0.
+    print("Exact precision and scoring cost", report)
+
+    # Replay the same measurements with two matched seed outcomes per candidate.
+    cached = [objective.measure(p) for p in pool]
+    report = assess_objective(objective.loss, cached, [[4, 6], [2, 4], [0, 2]],
+                              higher_quality=False, reference_index=0, repeats=0)
+    assert report["gain_over_reference"] == 2. and report["regret"] == 2.
+    rejected = compare_objective([np.inf, np.inf], [1., 2.])
+    assert not rejected["eligible"] and not rejected["winners"] and rejected["selected_quality"] is None
+    assert rejected["spearman"] is None and rejected["eligible_spearman"] is None
     print("All r5_evaluation checks passed.")
