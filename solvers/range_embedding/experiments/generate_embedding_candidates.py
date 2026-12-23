@@ -14,8 +14,8 @@ from itertools import combinations
 from pathlib import Path
 
 if __name__ == "__main__" and not __package__:
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-    __package__ = "solvers.range_embedding"
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+    __package__ = "solvers.range_embedding.experiments"
 
 import dimod
 import numpy as np
@@ -25,18 +25,18 @@ from solvers.simulated_quantum_annealing.s1_hardware import Programmer
 from solvers.simulated_quantum_annealing.s2_embedding import (
     build_embedding, find_embeddings, select_best,
 )
-from .r1_model import PhysicalModel, reconstruct
-from .r2_objectives import (
+from ..r1_model import PhysicalModel, reconstruct
+from ..r2_objectives import (
     chain_cut_ratios, coefficient_quantiles, distinguishability, evaluate, hardware_scale,
     landscape_metrics, logical_vectors, move_gap_metrics, normalized_error, physical_peak, placement_loads,
     objective_values, ObjectiveValues, problem_peak, range_metrics, resolution_metrics, shape_loss,
 )
-from .r5_evaluation import Spectrum, benchmark, candidates
+from ..r5_evaluation import Spectrum, benchmark, candidates
 
 
 # 1. Experiment settings
 
-ROOT = Path(__file__).resolve().parent / "out" / "dispatch12"
+ROOT = Path(__file__).resolve().parents[1] / "out" / "dispatch12"
 
 
 def profile_name(profile):
@@ -177,7 +177,7 @@ def database(profile, output_dir=None, *, create=False):
     folder = ROOT / profile_name(profile) if output_dir is None else Path(output_dir)
     path = folder / "benchmark.sqlite"
     if not create and not path.is_file():
-        raise FileNotFoundError(f"Run demonstration_v1 first: {path}")
+        raise FileNotFoundError(f"Run generate_embedding_candidates first: {path}")
     folder.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(path)
     if create:
@@ -620,7 +620,7 @@ def study_cases(profile, output_dir):
     root = study_folder(profile, output_dir)
     manifest = root / "cases.json"
     if not manifest.is_file():
-        raise FileNotFoundError(f"Run demonstration_v1 first. Missing {manifest}")
+        raise FileNotFoundError(f"Run generate_embedding_candidates first. Missing {manifest}")
     return [root / name for name in json.loads(manifest.read_text())]
 
 

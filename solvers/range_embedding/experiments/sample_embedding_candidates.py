@@ -16,8 +16,8 @@ from time import monotonic
 
 if __name__ in ("__main__", "__mp_main__") and not __package__:
     import sys
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-    __package__ = "solvers.range_embedding"
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+    __package__ = "solvers.range_embedding.experiments"
 
 if __name__ == "__mp_main__":
     signal.signal(signal.SIGINT, signal.SIG_IGN)  # Let the parent drain batches on Ctrl+C.
@@ -32,11 +32,11 @@ from solvers.simulated_quantum_annealing import (
     EmbeddedProblem, EmulatedQPU, Hardware, IsingArrays, SAFreezeout, Schedule,
 )
 from solvers.simulated_quantum_annealing.s4_postprocess import broken_chains, chain_indices, resolve_chains
-from .demonstration_v1 import (
+from .generate_embedding_candidates import (
     CD_ROOT, CD_STUDY, CD_WIDTHS, STUDY, STUDY_WIDTHS, cd_sampling, database, encode, experiments, get,
     profile_name, programmed_id, programming, progress, save, study_cases, unpack,
 )
-from .r5_evaluation import Spectrum, intact_reads, sample_pair
+from ..r5_evaluation import Spectrum, intact_reads, sample_pair
 
 
 def select(db, cfg, settings):
@@ -777,10 +777,10 @@ def original_experiment(profile, output_dir, parallel, workers, verify_parallel,
 
 
 if __name__ == "__main__":
-    profile = "long"            # Use the same profile as demonstration_v1
+    profile = "long"            # Use the same profile as generate_embedding_candidates
     output_dir = None
     original_suite = False
-    validation_cd = True         # Match demonstration_v1
+    validation_cd = True         # Match generate_embedding_candidates
 
     parallel = False             # False runs serially
     workers = 8

@@ -1,0 +1,362 @@
+% Standalone Overleaf source. The figures use TikZ and require no external files.
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=24mm]{geometry}
+\ifdefined\XeTeXversion\else
+  \usepackage[T1]{fontenc}
+  \usepackage{lmodern}
+\fi
+\usepackage{amsmath,amssymb,booktabs,xcolor,tikz}
+\definecolor{Teal}{HTML}{006960}
+\definecolor{Rust}{HTML}{AA4025}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\setlength{\emergencystretch}{1.5em}
+\renewcommand{\arraystretch}{1.16}
+\raggedbottom
+\newcommand{\reportauthor}{}
+\newcommand{\pos}[1]{\ensuremath{+#1}}
+\newcommand{\negv}[1]{\ensuremath{-#1}}
+\newcommand{\tabhead}[1]{\textbf{#1}}
+\newenvironment{panel}{\par\smallskip\begingroup\centering\small}{\par\endgroup\smallskip}
+\title{Embedding optimization for quantum annealing\\[3pt]
+\large From dynamic range reduction to a combined search objective}
+\author{\reportauthor}
+\date{Thesis progress report}
+\begin{document}
+\maketitle
+
+\section{Original hypothesis and research objective}
+
+We initially proposed to improve sampling by reducing the dynamic range of the physical Ising coefficients. In power dispatch, the penalties enforcing feasibility can be much larger than the cost differences between feasible schedules. If a few large coefficients determine the programming scale, small but economically important terms may round to zero. We therefore wanted to distribute large coefficients over multiple physical sites, increase the usable scale and preserve more of the original problem.
+
+For the logical Hamiltonian
+\[
+ H_{\mathrm L}(s)=\sum_i h_i s_i+\sum_{i<j}J_{ij}s_i s_j,
+ \qquad s_i\in\{-1,+1\},
+\]
+we choose a connected chain $C_i$ for each variable and allocate physical fields $h_q$ and couplings $J_{qr}$ such that
+\[
+ \sum_{q\in C_i}h_q=h_i,\qquad
+ \sum_{(q,r)\in E(C_i,C_j)}J_{qr}=J_{ij}.
+\]
+Here $E(C_i,C_j)$ contains the available couplers between the two chains. Before programming, every such allocation reproduces the logical energy up to a constant whenever all chains are intact. The allocations can differ substantially after scaling and rounding, and they assign different energies to broken-chain states.
+
+For example, we assign $h_i=0.28$ to a chain $C_i=\{a,b\}$ and route $J_{ij}=1.60$ through two available couplers, $(a,c)$ and $(b,d)$, with $c,d\in C_j$. We keep the chains fixed and vary only the allocation.
+
+\begin{panel}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+\toprule
+ & \multicolumn{2}{c}{Fields} & \multicolumn{2}{c}{Couplings} & Scale limit\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Allocation & $h_a$ & $h_b$ & $J_{ac}$ & $J_{bd}$ & $\alpha_{\max}^{(ij)}$\\
+\midrule
+Concentrated & 0.28 & 0.00 & 1.60 & 0.00 & 0.625\\
+Unequal split & 0.02 & 0.26 & 1.00 & 0.60 & 1.000\\
+Equal split & 0.14 & 0.14 & 0.80 & 0.80 & 1.250\\
+\bottomrule
+\end{tabular*}
+\end{panel}
+
+Each row preserves both logical coefficients. With a positive coupler limit of $1$, the two edges impose $\alpha\leq\alpha_{\max}^{(ij)}=1/\max(J_{ac},J_{bd})$. Splitting the interaction equally doubles the scale permitted by this pair. We realize the full gain only if no other hardware limit binds first.
+
+We distinguish two decisions. In \emph{layout selection} we choose the chains and available couplers. In \emph{coefficient allocation} we distribute the logical terms over a given layout. Our original hypothesis was that a smaller dynamic range would improve both numerical fidelity and the probability of observing an optimum. We found that these two outcomes can diverge.
+
+\textbf{Research objective.} We seek an embedding criterion that we can evaluate without annealing and that improves the quality of decoded samples before classical postprocessing. For dispatch, we also measure feasibility and the probability of obtaining a feasible solution within 10\% of the minimum cost. Our eventual application is DC optimal power flow.
+
+We obtained the results below with a classical simulated annealing emulator on a Zephyr topology. We have yet to evaluate these embeddings on D-Wave hardware.
+
+\section{Coefficient preservation and rounding error}
+
+We first examined whether counting the terms that survive quantization provides a useful measure of fidelity. With a fixed programming scale, we generally have
+\[
+ \sum_{q\in C_i} Q_\Delta(h_q)
+ \ne Q_\Delta\!\left(\sum_{q\in C_i} h_q\right),
+\]
+where $Q_\Delta$ rounds to the nearest multiple of $\Delta$. The rounding errors of the individual pieces can accumulate or cancel.
+
+\subsection{An allocation that loses a field but has lower total error}
+
+We consider two logical fields $(h_1,h_2)=(0.28,0.06)$ and a programming step of $0.10$ in scaled units. We keep the embedding, couplers and scale fixed and change only the field allocation. In allocation A we place the second field on a single site. In B we split it equally between two sites.
+
+\begin{panel}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}llccc@{}}
+\toprule
+Allocation & Field & Physical pieces & Rounded pieces & Reconstructed field\\
+\midrule
+A & $h_1$ & $0.14+0.14$ & $0.10+0.10$ & $0.20$\\
+A & $h_2$ & $0.06$      & $0.10$      & $0.10$\\
+\midrule
+B & $h_1$ & $0.02+0.26$ & $0.00+0.30$ & $0.30$\\
+B & $h_2$ & $0.03+0.03$ & $0.00+0.00$ & $0.00$\\
+\bottomrule
+\end{tabular*}
+\end{panel}
+
+Allocation A preserves both fields, but each $0.14$ contribution rounds down by $0.04$. Allocation B loses $h_2$ entirely and reconstructs $h_1$ more accurately. We obtain the following Euclidean errors for the field vector:
+\begin{align*}
+ e_{\mathrm A}&=\sqrt{(0.20-0.28)^2+(0.10-0.06)^2}=0.0894,\\
+ e_{\mathrm B}&=\sqrt{(0.30-0.28)^2+(0.00-0.06)^2}=0.0632.
+\end{align*}
+Although B erases one logical field, its error is approximately $29.3\%$ lower. The same ordering holds for the full coefficient vector if we represent the couplers exactly in both allocations.
+
+\subsection{Effect on the ordering of low-energy states}
+
+We fix the other spins so that their interactions contribute $-0.25s_1$, exactly representable on a separate coupling grid. Holding $s_2$ fixed, we compare two states that differ only in $s_1$. Their energy difference is
+\[
+ E(+1)-E(-1)=2(h_1-0.25).
+\]
+The intended difference is $+0.06$. We obtain $-0.10$ under A and $+0.10$ under B. Allocation A reverses the preferred spin despite preserving both fields. Conversely, if $h_2$ determines the ordering of another pair of states, its erasure in B can remove that distinction. We therefore track reconstruction error as well as the sampled outcomes.
+
+\section{How coefficient placement can destabilize a chain}
+\label{sec:chain-placement}
+
+We now hold the logical coefficients and chain strength fixed and isolate the effect of placement. We represent one spin by qubits $a,b$ with a ferromagnetic bond $-F ab$, where $F=0.50$. Two neighbouring logical spins $u,v$ have couplings $+0.80$ and $-0.80$ to this chain. We condition on $u=v=+1$ and assume exact programming.
+
+In allocation A we split both couplings in the same proportions. Their contributions cancel at each site. In B we route the positive coupling to $a$ and the negative coupling to $b$. The total external field on the intact chain is zero in both cases.
+
+\begin{panel}
+\begin{tikzpicture}[x=1cm,y=1cm,site/.style={circle,draw,thick,fill=white,minimum size=8mm,inner sep=1pt},
+ edgeval/.style={fill=white,inner sep=1.3pt,font=\small},
+ plus/.style={draw=Rust,very thick},minus/.style={draw=Teal,very thick,dashed}]
+\foreach \x/\id in {0/A,8/B}{
+  \begin{scope}[xshift=\x cm]
+    \node[site] (u\id) at (0,2.05) {$u$};
+    \node[site] (v\id) at (0,-2.05) {$v$};
+    \node[site] (a\id) at (-2,0) {$a$};
+    \node[site] (b\id) at ( 2,0) {$b$};
+    \node[right=2pt] at (u\id.east) {$+1$};
+    \node[right=2pt] at (v\id.east) {$+1$};
+    \draw[line width=1.6pt] (a\id) -- node[edgeval,above=2pt] {$-0.50$} (b\id);
+  \end{scope}}
+\node[font=\bfseries] at (0,2.95) {A. Local cancellation};
+\node[font=\bfseries] at (8,2.95) {B. Opposing local fields};
+\draw[plus] (uA)--node[edgeval] {$+0.75$} (aA);
+\draw[plus] (uA)--node[edgeval] {$+0.05$} (bA);
+\draw[minus] (vA)--node[edgeval] {$-0.75$} (aA);
+\draw[minus] (vA)--node[edgeval] {$-0.05$} (bA);
+\draw[plus] (uB)--node[edgeval] {$+0.80$} (aB);
+\draw[minus] (vB)--node[edgeval] {$-0.80$} (bB);
+\node[below=2pt] at (0,0) {$a=b$};
+\node[below=2pt] at (8,0) {$a\ne b$};
+\node[anchor=east,Rust] at (aB.west) {$-1$};
+\node[anchor=west,Teal] at (bB.east) {$+1$};
+\node at (0,-2.95) {$f_a=0,\quad f_b=0$};
+\node at (8,-2.95) {$f_a=+0.80,\quad f_b=-0.80$};
+\end{tikzpicture}
+
+\textit{The black edge is the chain bond. Solid red and dashed green edges show positive and negative problem couplings. We indicate the energy-minimizing relation between $a$ and $b$ for the specified neighbours.}
+\end{panel}
+
+With local fields $f_a,f_b$, the conditional energy is $E=f_a a+f_b b-Fab$. Starting at $(+1,+1)$, we flip only $a$. The bond energy increases by $2F$, while the external energy changes by $-2f_a$. In B the change is
+\[
+ \Delta E_{\mathrm{flip}}=2F-2f_a=1.00-1.60=-0.60.
+\]
+The chain can therefore break through a single energy-lowering move. Starting at $(-1,-1)$, flipping $b$ yields the same decrease. In A either single flip costs $1.00$.
+
+\begin{panel}
+\begin{tabular*}{.94\linewidth}{@{\extracolsep{\fill}}lrr@{}}
+\toprule
+Quantity & A. Local cancellation & B. Opposing fields\\
+\midrule
+Normalized dynamic range & $0.75/0.05=15$ & $0.80/0.25=3.2$\\
+Energy of either intact state & $-0.50$ & $-0.50$\\
+Energy of $(-1,+1)$ & $+0.50$ & $-1.10$\\
+Energy of $(+1,-1)$ & $+0.50$ & $+2.10$\\
+\bottomrule
+\end{tabular*}
+\end{panel}
+
+For the range calculation we divide the largest nonzero coefficient magnitude by the smallest after normalizing by the corresponding capacity. With the emulator's coupling limits $[-2,1]$, the symmetric problem-coupling capacity is 1 and the negative chain capacity is 2. The bond therefore contributes $0.50/2=0.25$ to the range calculation. We use the actual $0.50$ in the energy.
+
+Minimizing range selects B in this example. The failure depends on the neighbouring spins and the distribution of interactions across the chain. A smaller range does not by itself imply a higher break rate.
+
+\section{Testing the three criteria}
+
+We evaluated three quantities that we can compute before sampling.
+
+\textbf{Programming scale $\alpha(x)$.} For each embedding and allocation $x$, we calculate the largest multiplier that satisfies field, coupler and per-group coupling limits. A programming step $\Delta$ corresponds to $\Delta/\alpha$ in logical units. A larger scale therefore improves nominal resolution.
+
+\textbf{Chain imbalance $I_{\max}(x)$.} For each cut separating a chain into parts $L$ and $R$, we form vectors $\mathbf f_L$ and $\mathbf f_R$. Each contains the summed field and the couplings grouped by neighbouring logical spin on its side of the cut. We compute
+\[
+ I_{\max}=\max_{\text{chain cuts }(L,R)}
+ \frac{\lVert\mathbf f_L-\mathbf f_R\rVert_2}
+ {2\sum_{(q,r)\,\text{across the cut}} |J_{qr}|}.
+\]
+Under independent, unbiased neighbour spins, the numerator is the root mean square difference in local fields. We can evaluate it before sampling. For the two-qubit chain in Section~\ref{sec:chain-placement}, we order the coupling components by neighbours $(u,v)$ and omit the zero local biases. The only cut separates $a$ from $b$, so $2F=1.00$ and
+\begin{align*}
+ I_{\mathrm A}
+ &=\frac{\lVert(0.75,-0.75)-(0.05,-0.05)\rVert_2}{1.00}
+ =0.70\sqrt{2}\approx0.99,\\
+ I_{\mathrm B}
+ &=\frac{\lVert(0.80,0)-(0,-0.80)\rVert_2}{1.00}
+ =0.80\sqrt{2}\approx1.13.
+\end{align*}
+We would therefore rank A as less susceptible to opposing loads. For the specific configuration $u=v=+1$, we can also determine whether breaking the chain lowers the energy. The minimum broken-state energy minus the minimum intact-state energy is
+\[
+ \Delta E_{\mathrm{break}}
+ =\bigl(F-|f_a-f_b|\bigr)-\bigl(-F-|f_a+f_b|\bigr).
+\]
+In A, $f_a=f_b=0$ gives $\Delta E_{\mathrm{break}}=+1.00$, so the chain favours alignment. In B, $(f_a,f_b)=(0.80,-0.80)$ gives $\Delta E_{\mathrm{break}}=-0.60$, so a single flip from either intact state can lower the energy by breaking the chain. We can predict this preference before annealing because we fixed the neighbours. For unknown neighbour configurations, $I_{\max}$ is a risk estimate, and $I_{\max}=1$ is not a universal break threshold.
+
+\textbf{Coefficient error $\epsilon(x)$.} We collect the logical fields and couplings in $\theta$. After programming, we sum the physical pieces of each logical term and divide by $\alpha$ to obtain $\widehat{\theta}$. We measure
+\[
+ \epsilon(x)=\frac{\lVert\widehat{\theta}-\theta\rVert_2}{\lVert\theta\rVert_2}.
+\]
+With constant offsets removed, this is the relative root mean square energy error over uniformly weighted logical spin configurations. It gives no special weight to competition among low-energy states.
+
+\subsection{B8 as an experimental benchmark}
+
+We used \textbf{B8 as a benchmark} to test whether the criteria complement each other. The standard Ocean allocation provided reproducible reference values. Among candidates satisfying
+\[
+ \alpha(x)\geq\gamma\alpha_{\mathrm{ref}},\qquad
+ I_{\max}(x)\leq I_{\mathrm{ref}}+\delta,
+\]
+we selected the one with minimum $\epsilon(x)$. We tested 30 combinations of $\gamma$ and $\delta$ on three calibration problems. The table shows a subset with $\gamma=1$.
+
+\begin{panel}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrr@{}}
+\toprule
+\tabhead{Imbalance allowance} & \tabhead{Eligible} & \tabhead{Error reduction} & \tabhead{Optimum gain (pp)}\\
+\midrule
+$0.00$ & 5.4\% & 4.6\% & \pos{0.066}\\
+$0.05$ & 65.3\% & 23.6\% & \pos{0.197}\\
+\textbf{0.10} & \textbf{74.4\%} & \textbf{23.8\%} & \pos{0.349}\\
+$0.20$ & 80.9\% & 24.1\% & \pos{0.370}\\
+No ceiling & 94.3\% & 24.1\% & \negv{0.563}\\
+\bottomrule
+\end{tabular*}
+\end{panel}
+
+We computed eligibility and error reduction over the full candidate pool with standard chain strengths. We measured optimum gains relative to the reference in a separate, fully sampled pool of ten random allocations plus the reference per layout. We express differences in hit rates in percentage points (pp).
+
+With $\delta=0$, only 5.4\% of candidates qualified. At $\delta=0.10$ we retained most of the error reduction available without a ceiling, while the hit rate improved. We fixed $\gamma=1$ and $\delta=0.10$ before testing new instances. These thresholds apply only to the benchmark.
+
+\section{Is this combined objective worth searching for?}
+
+\textbf{Yes.} We see enough evidence to pursue a joint search over scale, chain imbalance and coefficient error. The strongest evidence comes from the improvement we obtain when we constrain an otherwise poor single-metric search. The remaining question is how to rank candidates once we have eliminated severe distortions and unstable allocations.
+
+\subsection{Evaluation on unseen instances}
+
+We used six new problems with 9--16 logical spins, comprising two economic dispatch instances, two maximum-weight independent set instances and two frustrated Ising instances. We enumerated all logical states to identify each optimum. For each problem we generated three layouts, including a longer-chain stress case, with 100 candidate allocations and ten independent validation draws per layout.
+
+We selected candidates independently at 8, 12 and 16 bits using a common seeded ordering to resolve ties. We sampled each distinct selected program with five matched seeds, 500 reads per seed and 1,000 sweeps per read. We disabled added control noise and classical descent. We measured intact chains before majority decoding and optimum hits after decoding. Including validation draws, we obtained 1,987,500 reads.
+
+In the \emph{within-layout} comparison, we varied allocations on each fixed layout and used its own reference. In the \emph{across-layout} comparison, we searched all 300 candidates using a single compact reference layout per problem and precision. We gave each problem equal weight.
+
+\begin{panel}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrr@{}}
+\toprule
+ & \multicolumn{2}{c}{\tabhead{Optimum hit rate}} & \tabhead{Intact reads}\\
+\cmidrule(lr){2-3}
+\tabhead{Selection method} & \tabhead{Within} & \tabhead{Across} & \tabhead{Change within (pp)}\\
+\midrule
+Ocean reference & 28.60\% & \textbf{30.10\%} & 0.00\\
+Random alternative & 24.90\% & 21.52\% & \negv{11.68}\\
+Smallest dynamic range & 21.27\% & 19.36\% & \negv{21.37}\\
+Smallest coefficient error & 19.71\% & 15.74\% & \negv{27.23}\\
+Smallest imbalance & 28.58\% & 26.37\% & \negv{0.09}\\
+\midrule
+Random eligible & 27.99\% & 29.84\% & \negv{1.85}\\
+Smallest eligible range & \textbf{28.86\%} & 28.16\% & \negv{0.02}\\
+Benchmark B8 & 27.47\% & 28.46\% & \negv{1.45}\\
+\bottomrule
+\end{tabular*}
+\end{panel}
+
+Eligible candidates satisfy both B8 limits. The final column gives the change relative to Ocean in the fraction of reads where all chains remained intact, within layouts.
+
+\subsection{Evidence for combining the criteria}
+
+\textbf{The imbalance limit recovered much of the sampling loss.}
+Across layouts, minimizing coefficient error in isolation yielded a 15.74\% hit rate. B8 raised this to 28.46\%, a gain of 12.72 pp. Within layouts, the loss in fully intact reads fell from 27.23 pp to 1.45 pp. When we removed only the scale floor, the selected candidates stayed the same in all 18 across-layout comparisons. We therefore have stronger evidence for the imbalance term than for the incremental value of the scale term in this sample.
+
+\textbf{The benefit extends to other ranking criteria.}
+Within layouts, adding the same limits to dynamic range optimization raised the hit rate from 21.27\% to 28.86\%. The fraction of fully intact reads moved from 21.37 pp below the reference to just 0.02 pp below it. Even random selection improved from 21.52\% to 29.84\% across layouts when we restricted the draw to eligible candidates.
+
+\textbf{The ranking inside the eligible set remains unresolved.}
+B8 reduced coefficient error by 32.48\% across layouts, yet its hit rate was 1.64 pp below Ocean and 1.38 pp below random eligible selection. On independent eligible draws, the mean Spearman correlation between better error scores and higher hit rates was $-0.07$ within layouts and $-0.02$ across layouts, excluding groups with undefined correlations. We therefore plan to test a continuous trade-off that can distinguish two candidates with similar error but substantially different chain loads.
+
+\subsection{Where layout selection matters}
+
+On the second independent set instance, both the reference and B8 returned fully intact chains in every read. B8 reduced coefficient error by 17.76\%, but we observed 979 fewer optimum hits in $3\times5\times500=7{,}500$ reads per method. We matched each selected layout to the standard allocation on that layout at the same precision.
+
+\begin{panel}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrr@{}}
+\toprule
+\tabhead{Physical layout and allocation} & \tabhead{Hits} & \tabhead{Hit rate} & \tabhead{Step change}\\
+\midrule
+Reference layout with Ocean & 5,700 & 76.00\% & ---\\
+B8 layout with Ocean & 4,805 & 64.07\% & \negv{895} hits\\
+B8 layout with B8 allocation & 4,721 & 62.95\% & \negv{84} hits\\
+\bottomrule
+\end{tabular*}
+\end{panel}
+
+Along this comparison path, changing the layout accounts for $895/979\approx91\%$ of the loss. Across all six instances, the analogous sequence is $30.10\%\rightarrow28.85\%\rightarrow28.46\%$. Removing this one instance would shift the average B8 gain from $-1.64$ pp to $+0.65$ pp. We retain it because it exposes the sensitivity of the method to layout choice.
+
+Final chain integrity does not measure how easily a logical variable can change during annealing. For an isolated bond $-Fab$, a single-spin sampler moving from $(+1,+1)$ to $(-1,-1)$ must traverse a broken state at an energy cost of $2F$. This suggests a possible mechanism for sampling differences even when the chains finish intact. We plan to vary the sweep budget and allowed moves while holding the programmed Hamiltonian fixed. The current data cannot establish the cause or predict the result on a quantum annealer.
+
+\subsection{Implications for economic dispatch}
+
+We also measured the fraction of all reads that met demand and cost at most 10\% above the optimum. The following results give across-layout changes relative to Ocean in percentage points.
+
+\begin{panel}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrr@{}}
+\toprule
+\tabhead{B8 versus Ocean} & \tabhead{Optimum} & \tabhead{Feasible} & \tabhead{Within 10\%} & \tabhead{Intact}\\
+\midrule
+Dispatch A & \pos{0.37} & \pos{4.84} & \pos{2.05} & $0.00$\\
+Dispatch B & \negv{0.08} & \pos{0.04} & \negv{0.12} & \negv{5.01}\\
+\bottomrule
+\end{tabular*}
+\end{panel}
+
+On Dispatch A, we improved feasibility by 4.84 pp and near-optimal feasibility by 2.05 pp. On Dispatch B, feasibility changed little and the intact-read rate fell by 5.01 pp. We will evaluate these outcomes separately when we extend the study to network-constrained dispatch.
+
+\section{Proposed objective for the search}
+
+We plan to optimize a continuous weighted objective directly over valid embeddings and coefficient allocations. We define the scale penalty as the inverse of the largest feasible programming multiplier. This convention ensures that minimization favours candidates that use more of the available programming range. Our proposed objective is
+\[
+ \boxed{\displaystyle
+ \underset{x\in\mathcal X}{\operatorname{minimize}}\quad
+ \mathcal L(x)
+ =a_1\,\frac{1}{\alpha(x)}
+  +a_2\,I_{\max}(x)
+  +a_3\,\epsilon(x),\qquad a_1,a_2,a_3\geq 0.}
+\]
+Here $\mathcal X$ enforces connected, disjoint chains, support for every logical interaction and conservation of the logical coefficients before programming. We reject candidates whose chains become disconnected after programming. The score depends only on the candidate, the logical Hamiltonian and the hardware model. We can evaluate it without a reference embedding.
+
+The three terms have different numerical scales. We plan to normalize the logical input to a common energy convention, estimate fixed term scales on training problems and absorb those factors into the weights. We will freeze the weights before evaluating new instances. We will also test each weight at zero to establish its marginal contribution, particularly because scale and quantization error can be correlated.
+
+The change from the benchmark is substantive. If two candidates pass the same hard limits, B8 always prefers the smaller reconstruction error. With a weighted objective we can accept a small increase in error when it produces a sufficiently large reduction in imbalance. We have tested the individual terms and the constrained benchmark. We have yet to establish whether this continuous objective improves sampling.
+
+\section{Search strategy and validation}
+
+\subsection{Constructing the embedding from the bottom up}
+
+A fixed layout determines which interactions can be split and which chain cuts must carry the external loads. We may therefore gain more by considering these quantities during construction than by redistributing coefficients after the layout is complete.
+
+In the opening example, the equal split is possible only if we secure two physical connections between the chains. Growing a chain to obtain the second connection may increase imbalance. We want to evaluate that trade-off while we still have alternative routes available.
+
+We propose the following construction procedure.
+
+\begin{enumerate}
+\item We prioritize logical variables with large incident weights or few feasible routing options. We place initial chains where the hardware offers enough connectivity for their strongest interactions.
+\item We expand several partial embeddings in parallel using beam search. We consider growing a chain, routing an interaction or reserving additional physical couplers. We reject conflicts and retain several distinct partial layouts to reduce the cost of an early routing mistake.
+\item We estimate the remaining routing cost and attainable scale for partial layouts. We evaluate the complete objective after all logical interactions are represented. This avoids rewarding a partial solution simply because it omits difficult coefficients.
+\item We refine promising layouts by moving chain boundaries, rerouting edges and redistributing fields and couplings. We compare these results with allocation-only optimization on the same initial layouts.
+\end{enumerate}
+
+\subsection{Reinforcement learning for construction decisions}
+
+We plan to train a graph neural network policy with proximal policy optimization (PPO). Given the remaining logical interactions and available hardware connections, the policy ranks feasible chain extensions and routing moves. We reward a completed embedding with $-\mathcal L(x)$ and penalize infeasible completions.
+
+We will use the learned priorities in the same beam search as the hand-designed heuristic. We expect the policy to learn when reserving a qubit now enables a better allocation later. At equal beam width and time budget, we will test whether this improves decoded solution quality on unseen problems.
+
+\subsection{Computational budget and decision criteria}
+
+On the tested layouts, we measured median costs of $1.70$ ms for construction, $0.58$ ms for scoring an existing candidate and $2.42$ ms for the full operation. At the latter rate, 100,000 serial evaluations take approximately four minutes before search overhead. The exact imbalance calculation examines $2^{L-1}-1$ cuts for a chain of length $L$. When we extended one chain from length four to ten, median scoring time rose from $0.58$ to $9.13$ ms. We will cache unchanged contributions and verify incremental calculations against full recomputation.
+
+We will compare random search, allocation-only refinement, bottom-up beam search and policy-guided construction under matched time and sampling budgets. We will report training cost separately. Our primary criterion is the quality of raw decoded solutions on unseen instances. For dispatch we will report feasibility, near-optimal feasible probability and cost alongside optimum hits and chain integrity. We will repeat selected comparisons on D-Wave hardware when access becomes available.
+
+\end{document}

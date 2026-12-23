@@ -10,19 +10,19 @@ from pathlib import Path
 
 if __name__ == "__main__" and not __package__:
     import sys
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-    __package__ = "solvers.range_embedding"
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+    __package__ = "solvers.range_embedding.experiments"
 
 import numpy as np
 import pandas as pd
 
-from .demonstration_v1 import (
+from .generate_embedding_candidates import (
     CD_DELTA, CD_ROOT, CD_STUDY, CD_WIDTHS, cd_panel, cd_programs, cd_rules, extend_chain,
     ARCHIVE, ROOT, SELECTOR_METRICS, STUDY, STUDY_WIDTHS, database, exchange_probes, experiments,
     get, profile_name, programmed_id, programming, score_tie, study_cases, study_scores, unpack,
 )
-from .r2_objectives import ObjectiveValues
-from .r5_evaluation import Spectrum, benchmark, compare_objective
+from ..r2_objectives import ObjectiveValues
+from ..r5_evaluation import Spectrum, benchmark, compare_objective
 
 
 def flatten(record, prefix=""):
@@ -1756,8 +1756,8 @@ def ab_timings(db, programs):
     """Time live deterministic scoring on four saved random models, outside the replay."""
     from solvers.simulated_quantum_annealing import EmbeddedProblem, Hardware
     from solvers.simulated_quantum_annealing.s1_hardware import Programmer
-    from .r1_model import PhysicalModel, reconstruct
-    from .r2_objectives import (EmbeddingObjective, hardware_scale, logical_vectors, normalized_error,
+    from ..r1_model import PhysicalModel, reconstruct
+    from ..r2_objectives import (EmbeddingObjective, hardware_scale, logical_vectors, normalized_error,
                                placement_loads, range_metrics)
 
     cfg, layout = get(db, "config"), get(db, "diagnostic_layout")
@@ -2097,8 +2097,8 @@ def cd_report(folder, pairs, validation, profile, setup, echo):
 
 def cd_timings(db, cfg):
     from solvers.simulated_quantum_annealing import Hardware
-    from .r1_model import PhysicalModel
-    from .r2_objectives import EmbeddingObjective, logical_vectors, normalized_error, placement_loads
+    from ..r1_model import PhysicalModel
+    from ..r2_objectives import EmbeddingObjective, logical_vectors, normalized_error, placement_loads
 
     hw = Hardware.ideal_zephyr(m=cfg["zephyr_m"])
     logical = unpack(get(db, "logical"), get(db, "data")["labels"])
@@ -2244,7 +2244,7 @@ def original_experiment(profile, output_dir, analysis_folder, echo):
 
 
 if __name__ == "__main__":
-    profile = "long"              # Match demonstrations 1 and 2
+    profile = "long"              # Match candidate generation and sampling
     output_dir = None
     original_suite = False
     validation_cd = True          # False restores A/B or the earlier Research A reports

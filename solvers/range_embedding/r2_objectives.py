@@ -3,11 +3,15 @@ r2_objectives.py
 
 Mathematical properties of physical Ising representations.
 
-Primary search objective (lower is better)
-------------------------------------------
-    objective = EmbeddingObjective(model, config)
+Search objectives (lower is better)
+-----------------------------------
+    objective = R2(logical, hardware, config)
     loss = objective(candidate)
-    pareto_point = objective.measure(candidate).pareto
+    terms = objective.measure(candidate)
+    benchmark = EmbeddingObjective(model, config)  # constrained experiments
+    linear = AnalyticalLinear(logical, hardware, config)
+    nonlinear = AnalyticalNonlinear(logical, hardware, config, power=2)
+    learned = LearnedNonlinear(logical, hardware, config, **fitted_parameters)
 
 Research Question A
 -------------------
@@ -698,7 +702,7 @@ def cut_metrics(problem: EmbeddedProblem, max_chain_length=16):
 
 
 # ============================================================================
-# 8. Primary search objective
+# 8. Deterministic search objectives
 # ============================================================================
 
 def _check_bounds(min_scale, max_imbalance):
@@ -738,6 +742,212 @@ def objective_values(problem: EmbeddedProblem, cycle: ProgrammedProblem, *, max_
     return ObjectiveValues(error, loads["max_imbalance"], cycle.factor)
 
 
+def _clean_programmer(hardware, config):
+    config = config or ProgrammingConfig()
+    clean = ProgrammingConfig(dac_step_h=config.dac_step_h, dac_step_j=config.dac_step_j)
+    return Programmer(hardware, clean)
+
+
+class WeightedTerms(NamedTuple):
+    """Minimization coordinates, also used to name weights and normalizers."""
+    inverse_scale: float = 1.
+    max_imbalance: float = 1.
+    error: float = 1.
+    qubit_overhead: float = 1.
+    length_penalty: float = 1.
+
+
+def weighted_terms(problem: EmbeddedProblem, values: ObjectiveValues) -> WeightedTerms:
+    """Attach layout costs to an existing measurement without programming again."""
+    lengths = [len(chain) for chain in problem.embedding.values()]
+    n = len(lengths)
+    if not n:
+        raise ValueError("An embedding must contain at least one logical variable")
+    inverse = 1. / values.scale if np.isfinite(values.scale) and values.scale > 0 else np.inf
+    return WeightedTerms(inverse, values.max_imbalance, values.error,
+                         (sum(lengths) - n) / n, sum((k - 1)**2 for k in lengths) / n)
+
+
+class WeightedObjective:
+    """Legacy five-term objective using only the maximum chain imbalance.
+
+    Construct once per logical problem. By default inverse scale is divided by
+    the largest absolute logical coefficient (unit fallback for a zero model).
+    Other coordinates are dimensionless. Equal weights are provisional. Supply
+    fixed positive normalizers for calibrated runs, and zero weights for ablations.
+    max_chain_length guards exhaustive cut enumeration. Set search limits separately.
+    """
+
+    def __init__(self, logical: dimod.BinaryQuadraticModel, hardware: Hardware,
+                 config: ProgrammingConfig | None = None, *,
+                 weights=WeightedTerms(), normalizers=None, max_chain_length=16):
+        self.programmer = _clean_programmer(hardware, config)
+        self.max_chain_length = max_chain_length
+        if normalizers is None:
+            spin = logical.change_vartype(dimod.SPIN, inplace=False)
+            h, J = spin.linear, spin.quadratic
+            peak = max(max(map(abs, h.values()), default=0.), max(map(abs, J.values()), default=0.))
+            normalizers = WeightedTerms(inverse_scale=peak or 1.)
+        self.weights = WeightedTerms._make(map(float, weights))
+        self.normalizers = WeightedTerms._make(map(float, normalizers))
+        if not np.isfinite(self.weights).all() or min(self.weights) < 0 or not any(self.weights):
+            raise ValueError("Weights must be finite, nonnegative and not all zero")
+        if not np.isfinite(self.normalizers).all() or min(self.normalizers) <= 0:
+            raise ValueError("Normalizers must be finite and positive")
+        self._factors = np.divide(self.weights, self.normalizers)
+
+    def measure(self, problem: EmbeddedProblem) -> WeightedTerms:
+        cycle = self.programmer.program(problem.ideal)
+        values = objective_values(problem, cycle, max_chain_length=self.max_chain_length)
+        return weighted_terms(problem, values)
+
+    def loss(self, terms: WeightedTerms) -> float:
+        """Reuse cached terms. A disconnected post-DAC chain fails even at zero weight."""
+        if not isinstance(terms, WeightedTerms):
+            raise TypeError("Use measure(problem) or weighted_terms(problem, values) for all five costs")
+        if not np.isfinite(terms).all() or min(terms) < 0 or terms.inverse_scale == 0:
+            return np.inf
+        return float(np.dot(self._factors, terms))
+
+    def with_components(self, problem: EmbeddedProblem):
+        """Return the loss and raw measurements in one programming pass."""
+        terms = self.measure(problem)
+        return self.loss(terms), terms._asdict()
+
+    def __call__(self, problem: EmbeddedProblem) -> float:
+        return self.loss(self.measure(problem))
+
+
+class SearchFeatures(NamedTuple):
+    """Shared post-DAC inputs. Inverse scale includes division by logical peak."""
+    inverse_scale: float
+    max_imbalance: float
+    error: float
+    qubit_overhead: float
+    length_penalty: float
+    chained: float
+    bonds: int
+    longest: int
+    rms_I: float
+    max_rms_load: float
+    over_one: float
+    distortion: float
+
+    def components(self):
+        structure = self.qubit_overhead + self.chained
+        integrity = np.hypot(self.max_imbalance, self.rms_I) / np.sqrt(2.)
+        return np.array([structure, integrity, self.distortion])
+
+
+class _SearchObjective:
+    """Reuse measurements across objectives, or pass the instance directly to R3."""
+
+    def __init__(self, logical, hardware, config=None, *, max_chain_length=16):
+        self.programmer = _clean_programmer(hardware, config)
+        self.max_chain_length = max_chain_length
+        spin = logical.change_vartype(dimod.SPIN, inplace=False)
+        self.peak = max(max(map(abs, spin.linear.values()), default=0.),
+                        max(map(abs, spin.quadratic.values()), default=0.)) or 1.
+
+    def measure(self, problem):
+        cycle = self.programmer.program(problem.ideal)
+        ar = programmed_arrays(problem, cycle)
+        ref, actual = logical_vectors(problem.logical, problem.effective_logical(ar))
+        loads = placement_loads(problem, ar, self.max_chain_length)
+        imbalance = np.array([v["imbalance"] for v in loads["per_chain"].values()] or [0.])
+        lengths = np.array(list(map(len, problem.embedding.values())))
+        return SearchFeatures(
+            1./(cycle.factor*self.peak), loads["max_imbalance"],
+            normalized_error(ref, actual/cycle.factor), float(lengths.mean()-1),
+            float(np.mean((lengths-1)**2)), float(np.mean(lengths > 1)),
+            int(problem.is_chain.sum()), int(lengths.max()), float(np.sqrt(np.mean(imbalance**2))),
+            loads["max_rms"], float(np.mean(imbalance > 1)), float(np.sqrt(2*shape_loss(ref, actual))))
+
+    def with_components(self, problem):
+        values = self.measure(problem)
+        return self.loss(values), values._asdict()
+
+    def __call__(self, problem):
+        return self.loss(self.measure(problem))
+
+
+class R2(_SearchObjective):
+    """Unit-weight baseline with combined maximum and RMS chain imbalance."""
+
+    @staticmethod
+    def loss(values: SearchFeatures) -> float:
+        if not np.isfinite(values).all():
+            return np.inf
+        integrity = values.components()[1]
+        return float(values.inverse_scale + integrity + values.error
+                     + values.qubit_overhead + values.length_penalty)
+
+
+class AnalyticalLinear(_SearchObjective):
+    """Weighted normalized structure, chain integrity and angular distortion."""
+
+    def __init__(self, logical, hardware, config=None, *, weights=(.5, .3, .2),
+                 normalizers=(1., 1., 1.), max_chain_length=16):
+        super().__init__(logical, hardware, config, max_chain_length=max_chain_length)
+        w, scale = np.asarray(weights, float), np.asarray(normalizers, float)
+        if w.shape != (3,) or not np.isfinite(w).all() or min(w) < 0 or not w.any():
+            raise ValueError("Supply three finite nonnegative weights with positive sum")
+        if scale.shape != (3,) or not np.isfinite(scale).all() or min(scale) <= 0:
+            raise ValueError("Supply three positive component normalizers")
+        self.weights, self.normalizers = w/w.sum(), scale
+
+    def loss(self, values):
+        if not np.isfinite(values).all():
+            return np.inf
+        return float(self.combine(values.components()/self.normalizers))
+
+    def combine(self, x):
+        return self.weights @ x
+
+
+class AnalyticalNonlinear(AnalyticalLinear):
+    """Generalized mean, or the product of one plus each weighted loss."""
+
+    def __init__(self, logical, hardware, config=None, *, power=2., product=False, **kwargs):
+        super().__init__(logical, hardware, config, **kwargs)
+        if not np.isfinite(power) or power < 1:
+            raise ValueError("Expected finite power >= 1")
+        self.power, self.product = power, product
+
+    def combine(self, x):
+        if self.product:
+            return np.expm1(np.log1p(self.weights*x).sum())
+        return (self.weights @ (x**self.power)) ** (1./self.power)
+
+
+class LearnedNonlinear(_SearchObjective):
+    """Frozen quadratic ranker. Load parameters from compare_embedding_objectives.py."""
+
+    def __init__(self, logical, hardware, config=None, *, normalizers, coefficients,
+                 features, max_chain_length=16):
+        super().__init__(logical, hardware, config, max_chain_length=max_chain_length)
+        if tuple(features) != SearchFeatures._fields:
+            raise ValueError("Model feature order differs from SearchFeatures")
+        self.normalizers = np.asarray(normalizers, float)
+        self.coefficients = np.asarray(coefficients, float)
+        n = len(features)
+        if (self.normalizers.shape != (n,) or not np.isfinite(self.normalizers).all()
+                or min(self.normalizers) <= 0 or self.coefficients.shape != (n+n*(n+1)//2,)
+                or not np.isfinite(self.coefficients).all()):
+            raise ValueError("Invalid learned objective parameters")
+
+    @staticmethod
+    def design(values, normalizers):
+        z = np.log1p(np.asarray(values, float)/normalizers)
+        i, j = np.triu_indices(z.shape[-1])
+        return np.concatenate((z, z[..., i]*z[..., j]), axis=-1)
+
+    def loss(self, values):
+        if not np.isfinite(values).all():
+            return np.inf
+        return float(self.design(values, self.normalizers) @ self.coefficients)
+
+
 class EmbeddingObjective:
     """Minimize normalized error subject to a scale floor and an imbalance ceiling.
 
@@ -749,9 +959,7 @@ class EmbeddingObjective:
 
     def __init__(self, model: PhysicalModel, config: ProgrammingConfig | None = None, *,
                  min_scale=None, max_imbalance=None, max_chain_length=16):
-        config = config or ProgrammingConfig()
-        clean = ProgrammingConfig(dac_step_h=config.dac_step_h, dac_step_j=config.dac_step_j)
-        self.programmer = Programmer(model.hardware, clean)
+        self.programmer = _clean_programmer(model.hardware, config)
         self.max_chain_length = max_chain_length
         if min_scale is None or max_imbalance is None:
             baseline = self.measure(model.ocean())
@@ -788,8 +996,8 @@ def evaluate(
 
     A programming cycle is optional.
 
-    A cycle adds the primary objective components. With include_cuts, also
-    report ideal certificates and the individual programmed chain loads.
+    A cycle adds the three programming measurements and five search terms.
+    With include_cuts, also report ideal certificates and programmed chain loads.
     Disable both options to skip exponential cut enumeration on long chains.
     """
     results = {"range": range_metrics(problem, hardware), "chains": chain_metrics(problem)}
@@ -804,7 +1012,9 @@ def evaluate(
             loads = placement_loads(problem, programmed_arrays(problem, cycle), max_chain_length)
             if include_objective:
                 error = results["landscape"]["normalized_error"]
-                results["objective"] = ObjectiveValues(error, loads["max_imbalance"], cycle.factor)._asdict()
+                values = ObjectiveValues(error, loads["max_imbalance"], cycle.factor)
+                results["objective"] = values._asdict()
+                results["weighted_terms"] = weighted_terms(problem, values)._asdict()
             if include_cuts:
                 results["programmed_cuts"] = loads
 
@@ -1104,4 +1314,39 @@ if __name__ == "__main__":
     np.testing.assert_allclose(values, ObjectiveValues(**check["objective"]))
     assert EmbeddingObjective(model, noisy, min_scale=.5, max_imbalance=.25)(concentrated) == objective(concentrated)
     print("\nObjective values", uniform, shifted)
+
+    # Two logical variables on chains of lengths 2 and 1. Peak logical weight = 4.
+    weighted = WeightedObjective(logical, hw, config, weights=WeightedTerms(error=2.))
+    terms = weighted.measure(candidate)
+    np.testing.assert_allclose(terms, [2., 0., uniform.error, .5, .5])
+    np.testing.assert_allclose(terms, WeightedTerms(**metrics["weighted_terms"]))
+    np.testing.assert_allclose(weighted.loss(terms), 1.5 + 2 * uniform.error)
+    assert weighted.with_components(candidate) == (weighted(candidate), terms._asdict())
+    no_imbalance = WeightedObjective(logical, hw, config, weights=WeightedTerms(max_imbalance=0.))
+    assert np.isinf(no_imbalance(broken))
+    with np.testing.assert_raises(ValueError):
+        WeightedObjective(logical, hw, weights=WeightedTerms(error=-1.))
+    with np.testing.assert_raises(ValueError):
+        WeightedObjective(logical, hw, normalizers=WeightedTerms(length_penalty=0.))
+    linear = AnalyticalLinear(logical, hw, config)
+    nonlinear = AnalyticalNonlinear(logical, hw, config)
+    inputs = linear.measure(candidate)
+    np.testing.assert_allclose(inputs[:5], [0.5, *terms[1:]])
+    np.testing.assert_allclose(inputs.components()[:2], [1., 0.])
+    assert np.isclose(linear(candidate), AnalyticalNonlinear(logical, hw, config, power=1)(candidate))
+    assert nonlinear(candidate) >= linear(candidate)
+    product = AnalyticalNonlinear(logical, hw, config, product=True)
+    assert np.isclose(product(candidate), np.prod(1 + linear.weights*inputs.components()) - 1)
+    norm = np.ones(len(inputs))
+    design = LearnedNonlinear.design(inputs, norm)
+    learned = LearnedNonlinear(logical, hw, config, features=SearchFeatures._fields,
+                               normalizers=norm, coefficients=np.ones(len(design)))
+    assert np.isclose(learned(candidate), design.sum())
+    np.testing.assert_allclose(LearnedNonlinear.design([inputs], norm)[0], design)
+    r2 = R2(logical, hw, config)
+    unequal = inputs._replace(max_imbalance=7., rms_I=1.)
+    assert np.isclose(r2.loss(unequal), sum(inputs[:5]) - inputs.max_imbalance + 5.)
+    for objective in (r2, linear, nonlinear, learned):
+        assert np.isinf(objective(broken))
+        assert objective.with_components(candidate) == (objective(candidate), inputs._asdict())
     print("\nAll r2_objectives checks passed.")
