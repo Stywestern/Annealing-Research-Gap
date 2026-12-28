@@ -21,6 +21,7 @@ import math
 from collections import Counter, deque
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
+from heapq import heappop, heappush
 from itertools import islice
 from numbers import Integral
 from time import perf_counter
@@ -218,6 +219,25 @@ def _extend(adj, chains, used, v, root, linked, spare, cap, rng, *, shared=False
     return result, occupied
 
 
+def _trim(graph, adj, chains):
+    """Drop redundant leaves while retaining a contact for every logical edge."""
+    layout = dict(chains)
+    for v, chain in chains.items():
+        sites = set(chain)
+        while len(sites) > 1:
+            for q in chain:
+                if q not in sites or sum(r in sites for r in adj[q]) != 1:
+                    continue
+                boundary = {r for p in sites if p != q for r in adj[p]}
+                if all(not boundary.isdisjoint(layout[u]) for u in graph[v]):
+                    sites.remove(q)
+                    break
+            else:
+                break
+        layout[v] = tuple(q for q in chain if q in sites)
+    return layout
+
+
 def _priority(frontier, adj, chains, used, future=None):
     """Penalize crowded frontiers and prune chains sealed off from future neighbours."""
     deficit = 0
@@ -263,10 +283,14 @@ class MinorEmbeddingBeamSearch:
     guide: Objective | None = None
     guide_steps: int = 3
     weighted_order: bool = True
+    trim: bool = False
+    route_retries: int = 0
 
     def __post_init__(self):
         for name in ("width", "branches", "restarts", "guide_steps"):
             _positive(name, getattr(self, name))
+        if not isinstance(self.route_retries, Integral) or self.route_retries < 0:
+            raise ValueError("route_retries must be a nonnegative integer")
         rules = {"ocean", "uniform", "level", "concentrated", "random"}
         if not self.allocations or not set(self.allocations) <= rules:
             raise ValueError(f"Choose allocation rules from {sorted(rules)}")
@@ -311,6 +335,17 @@ class MinorEmbeddingBeamSearch:
                         state.diagnostics["extensions"] += 1
                         child = _extend(adj, chains, used, v, q, linked, spare, cap, rng,
                                         shared=self.shared, balanced=self.balanced)
+                        if child is None and len(linked) > 1:
+                            # Retry the blocked vertex with a different order before
+                            # discarding its parent. Alternate shared and direct paths.
+                            for retry in range(self.route_retries):
+                                state.diagnostics["route_retries"] += 1
+                                rng.shuffle(linked)
+                                child = _extend(adj, chains, used, v, q, linked, spare, cap, rng,
+                                                shared=self.shared and retry % 2 == 1, balanced=self.balanced)
+                                if child is not None:
+                                    state.diagnostics["recovered"] += 1
+                                    break
                         if child is None:
                             state.diagnostics["routing_failures"] += 1
                             continue
@@ -334,6 +369,8 @@ class MinorEmbeddingBeamSearch:
                 if len(placed) + 1 == len(graph):
                     beam = [child for _, _, child in next_beam.values()]
                     rng.shuffle(beam)
+                    if self.trim:
+                        beam.sort(key=lambda child: len(child[1]))
                     break
                 pool = sorted(next_beam.values(), key=lambda item: item[0])
                 if self.guide is not None and len(placed)+1 in depths and len(pool) > self.width:
@@ -348,7 +385,10 @@ class MinorEmbeddingBeamSearch:
                 beam = [child for _, _, child in pool[:self.width]]
 
             quota = math.ceil(state.remaining/(self.restarts-restart)) if self.stratified else state.remaining
-            for layout, _ in beam:
+            for layout, occupied in beam:
+                if self.trim:
+                    layout = _trim(graph, adj, layout)
+                    state.diagnostics["trimmed"] += len(occupied) - sum(map(len, layout.values()))
                 signature = tuple(tuple(sorted(layout[v])) for v in graph)
                 if signature in seen:
                     continue
@@ -388,6 +428,143 @@ class MinorEmbeddingBeamSearch:
                 raise ValueError("Invalid partial objective")
             ranked.append(((loss, rank), parent, child))
         return sorted(ranked, key=lambda item: item[0])
+
+
+def diverse_lookahead_beam():
+    """OPF v1 'Previous' constructor. Select the minimum post-DAC distortion
+    among 12 Ocean layouts (chain cap 8), breaking ties by qubits then length.
+    The caller supplies the objective, budget and limits.
+    """
+    return MinorEmbeddingBeamSearch(width=6, branches=4, restarts=6, shared=True,
+                                    balanced=True, stratified=True, diverse=True, lookahead=True)
+
+
+def _route_tree(adj, terminals, price, rng):
+    """Grow a connected chain touching all neighbour chains at hardware edges."""
+    if not terminals:
+        return (min(adj, key=lambda q: (price(q), rng.random())),)
+    contacts = {}
+    for i, chain in enumerate(terminals):
+        for p in chain:
+            for q in adj[p]:
+                contacts[q] = contacts.get(q, 0) | (1 << i)
+    if not contacts:
+        return None
+    root = min(contacts, key=lambda q: (price(q)/contacts[q].bit_count(), rng.random()))
+    if not math.isfinite(price(root)):
+        return None
+    tree = {root}
+    missing = ((1 << len(terminals))-1) & ~contacts[root]
+    while missing:
+        # Multi-source Dijkstra to the nearest as-yet uncovered terminal.
+        queue = [(0., q) for q in sorted(tree)]
+        dist = dict.fromkeys(tree, 0.)
+        parent = {}
+        while queue:
+            cost, q = heappop(queue)
+            if cost > dist[q]:
+                continue
+            if contacts.get(q, 0) & missing:
+                break
+            for r in adj[q]:
+                if r in tree:
+                    continue
+                via = cost + price(r)
+                if via < dist.get(r, math.inf):
+                    dist[r], parent[r] = via, q
+                    heappush(queue, (via, r))
+        else:
+            return None
+        while q not in tree:
+            tree.add(q)
+            missing &= ~contacts.get(q, 0)
+            q = parent[q]
+    return tuple(sorted(tree))
+
+
+@dataclass(frozen=True)
+class NegotiatedCongestionSearch:
+    """Rip up and reroute entire chains with increasing penalties for shared sites.
+
+    Temporary overlaps are private to the router. Only disjoint, validated layouts
+    reach the caller's objective. A supplied initial layout can exceed the desired
+    footprint. For a fresh construction, omit initial.
+    """
+    initial: Mapping | None = None
+    restarts: int = 6
+    sweeps: int = 16
+    weighted_order: bool = True
+    builder: Callable = PhysicalModel.ocean
+
+    def __post_init__(self):
+        _positive("restarts", self.restarts)
+        _positive("sweeps", self.sweeps)
+
+    def __call__(self, state):
+        graph = source_graph(state.logical)
+        adj = {q: tuple(sorted(ns)) for q, ns in state.hardware.graph.adj.items()}
+        if not graph or len(graph) > min(len(adj), state.limits.max_qubits or len(adj)):
+            return
+        initial = state.model(self.initial).embedding if self.initial is not None else {}
+        rng, stats = state.rng, state.diagnostics
+        seen = set()
+        for restart in range(self.restarts):
+            stats["restarts"] += 1
+            layout = dict(initial)
+            used = Counter(q for c in layout.values() for q in c)
+            history = Counter()
+            quota = math.ceil(state.remaining/(self.restarts-restart))
+            for sweep in range(self.sweeps):
+                stats["sweeps"] += 1
+                penalty = min(128., 1.65**sweep)
+                legal = len(layout) == len(graph) and max(used.values(), default=0) <= 1
+                # Alternate conservative and exploratory sweeps from a valid seed.
+                polish = legal and (sweep >= 2 or (initial and restart % 2 == 0))
+                if not layout:
+                    order = list(_order(graph, state.logical, rng, self.weighted_order))
+                else:
+                    def priority(v):
+                        conflict = sum(used[q] > 1 for q in layout[v])
+                        return -conflict, -len(layout[v]), rng.random()
+                    order = sorted(graph, key=priority)
+
+                def price(q):
+                    if polish and used[q]:
+                        return math.inf
+                    return 1. + penalty*used[q]**2 + .5*history[q]
+
+                for v in order:
+                    old = layout.pop(v, ())
+                    used.subtract(old)
+                    terminals = [layout[u] for u in graph[v] if u in layout]
+                    new = _route_tree(adj, terminals, price, rng)
+                    if new is None or (polish and len(new) > len(old)):
+                        new = old
+                    if not new:
+                        break
+                    layout[v] = new
+                    used.update(new)
+                if len(layout) != len(graph):
+                    stats["disconnected"] += 1
+                    break
+                conflicts = {q: n-1 for q, n in used.items() if n > 1}
+                if conflicts:
+                    history.update(conflicts)
+                    stats["conflicted_sweeps"] += 1
+                    continue
+                size = sum(map(len, layout.values()))
+                if not state.limits.allows(size, max(map(len, layout.values()))):
+                    stats["over_budget"] += 1
+                    continue
+                signature = tuple(tuple(sorted(layout[v])) for v in graph)
+                if signature in seen:
+                    continue
+                seen.add(signature)
+                state.move = "reroute"
+                yield self.builder(state.model(dict(layout)))
+                quota -= 1
+                if not quota:
+                    break
 
 
 MOVES = ("prune", "relocate", "transfer", "reroute", "reinsert", "expand")

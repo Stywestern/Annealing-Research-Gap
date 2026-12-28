@@ -883,6 +883,35 @@ class R2(_SearchObjective):
                      + values.qubit_overhead + values.length_penalty)
 
 
+class ConstrainedLandscape(_SearchObjective):
+    """Minimize post-DAC distortion inside explicit resource and imbalance limits.
+
+    Pass max_qubits and max_chain_length to search too, to prune early.
+    Integrity here is the maximum/RMS imbalance proxy, not a break probability.
+    """
+
+    def __init__(self, logical, hardware, config=None, *, max_qubits, max_integrity,
+                 max_chain_length=8):
+        super().__init__(logical, hardware, config, max_chain_length=max_chain_length)
+        self.n = len(logical.variables)
+        if not self.n or not np.isfinite(max_qubits) or int(max_qubits) != max_qubits or max_qubits < self.n:
+            raise ValueError("max_qubits must allow at least one site per variable")
+        if not np.isfinite(max_integrity) or max_integrity < 0 or not 1 <= max_chain_length <= 16:
+            raise ValueError("Invalid chain limits")
+        self.max_qubits = int(max_qubits)
+        self.max_integrity = max_integrity
+
+    def allows(self, qubits, longest, integrity):
+        return (qubits <= self.max_qubits and longest <= self.max_chain_length
+                and integrity <= self.max_integrity)
+
+    def loss(self, values):
+        if not np.isfinite(values).all():
+            return np.inf
+        qubits = round(self.n * (1 + values.qubit_overhead))
+        return values.distortion if self.allows(qubits, values.longest, values.components()[1]) else np.inf
+
+
 class AnalyticalLinear(_SearchObjective):
     """Weighted normalized structure, chain integrity and angular distortion."""
 
