@@ -1,19 +1,17 @@
 # Quantum Digital Twin — thesis handoff
 
-This project studies how quantum annealing could be used for DC optimal power flow (DC-OPF). We encode generator dispatch and grid constraints as a QUBO, sample candidate schedules, and compare their feasibility and generation cost against classical solutions.
+Work in `solvers/range_embedding/`. We are on **Step 1**. Which properties of an acceptable minor embedding help us find feasible DC-OPF dispatches closer to the economic optimum? Find cheap predictors first, then design an objective and eventually improve search. Leave R1–R5, PTDF, line limits and sampler unchanged during this study.
 
-Most experiments so far used a local emulator with classical simulated annealing on a Zephyr hardware graph. These results do not establish performance on a physical D-Wave processor.
+## Current study
 
-## Repository map
+- `dataset_generator.py` builds a resumable study in `out/embedding_dataset/`. Defaults include 30 proposed grids, at most 50 logical spins, 5/10 MW steps, classical embedding methods and 30 seeds × 100 reads. The Zephyr emulator uses classical simulated annealing. Hardware performance remains untested.
+- Compare mappings within one formulation, budget and programming policy. Use the random cohort for primary estimates. Matched pairs and 27 programming settings on selected controls probe mechanisms. Separate feasibility gains from lower EUR/h costs when both batches succeed. Use the discrete optimum at the same MW step.
+- `DATASET_FEATURES.md` gives definitions and older hypotheses about integrity, Hamiltonian preservation, distinguishability and dynamic accessibility. Its large-grid proposal is superseded.
 
-- `solvers/qubo_formulator.py` builds the optimization model from a power network and decodes samples into dispatches.
-- `solvers/exact_discrete_solver.py` computes a reference optimum on the same dispatch grid. `classical_ip_solver.py` and `simulated_annealing_solver.py` provide additional baselines.
-- `solvers/simulated_quantum_annealing/` contains the general-purpose emulator, including hardware constraints, embedding, sampling and postprocessing. `solvers/emulated_qpu_solver.py` connects it to OPF.
-- `solvers/range_embedding/` contains earlier research on mapping logical variables and coefficients to physical qubits. Its `experiments/` directory holds benchmarks and analysis scripts. Saved results live in `out/`.
-- `scripts/` contains OPF benchmarks, batch runners and results analysis. General solver outputs live in `output/`. Custom grids live in `homemade_grids/`.
+## Next conversation
+
+Only temporary checks had run at handoff. Check for new exports. Start with `analysis.py` at `last_stage=3` and read `out/analysis/summary.md`. Discuss coverage, reliability, variance and proxy rankings before advancing to 8 (mechanisms) or 10 (selection on unseen development families). Keep `final_model=None` until the user freezes a selector for the reserved grids. Earlier proxy gains are exploratory.
 
 ## Working preferences
 
-We use WSL Ubuntu and the local `.qudigtwin/` Python environment. Keep code compact and readable, with experiment settings in the script's execution block. Read files freely. Ask before running project code or tests, and edit only files the user authorizes. The user normally runs experiments.
-
-The next research direction is open. Treat the embedding studies and `embedding_progress_report.tex` as background. No previous experiment needs to be resumed.
+Use WSL Ubuntu and `.qudigtwin/bin/python`. Read freely. Ask before running project code or tests. Edit only authorized files. The user usually runs experiments. Keep Python compact with settings in the execution block.
